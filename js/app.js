@@ -5,6 +5,7 @@
   const ZB = global.ZirtBirt;
   const HISTORY_KEY = 'zirtbirt_history_v1';
   const HOTCOLD_KEY = 'zirtbirt_hotcold_v1';
+  const NOTEPAD_KEY = 'zirtbirt_notepad_v1';
 
   const state = {
     gameId: 'super-loto',
@@ -53,8 +54,10 @@
       'btnReduceAgain', 'btnExitReduce',
       'btnHotColdModal', 'hotColdModal', 'hotColdTitle', 'hotNumbersInput', 'coldNumbersInput',
       'bonusHotColdFields', 'bonusHotInput', 'bonusColdInput', 'btnResetHotCold', 'btnSaveHotCold',
-      'columnsHeading', 'columnsGrid', 'btnReshuffle', 'btnCopyAll', 'btnDownloadTxt',
+      'columnsHeading', 'columnsGrid', 'btnReshuffle', 'btnAddAllNotepad', 'btnCopyAll', 'btnDownloadTxt',
       'btnSaveHistory', 'btnAlgorithmsModal', 'activeAlgCount', 'btnHistoryDrawer', 'historyCount',
+      'btnNotepadModal', 'notepadCount', 'notepadModal', 'notepadInfoText', 'notepadTextarea',
+      'btnNotepadCopy', 'btnNotepadDownload', 'btnNotepadClear',
       'inspectorModal', 'inspectorTitle', 'inspectorBody',
       'algorithmsModal', 'algorithmsListBody', 'btnSelectAllAlgs', 'btnApplyAlgs',
       'historyModal', 'historyListBody', 'historyInfoText', 'btnClearHistory', 'toast'
@@ -546,12 +549,32 @@
       footer.className = 'ticket-copy-row';
       footer.innerHTML = `<span>${colText}</span>`;
 
+      const actionsWrap = document.createElement('div');
+      actionsWrap.className = 'column-card-actions';
+
+      const addNoteBtn = document.createElement('button');
+      addNoteBtn.type = 'button';
+      addNoteBtn.className = 'btn-link-notepad';
+      addNoteBtn.textContent = '📒 Not Defterine Ekle';
+      addNoteBtn.addEventListener('click', () => {
+        appendColumnToNotepad(col, res);
+        addNoteBtn.textContent = '✓ Eklendi';
+        addNoteBtn.classList.add('added');
+        setTimeout(() => {
+          addNoteBtn.textContent = '📒 Not Defterine Ekle';
+          addNoteBtn.classList.remove('added');
+        }, 1600);
+      });
+
       const copyOne = document.createElement('button');
       copyOne.type = 'button';
       copyOne.className = 'btn-link';
       copyOne.textContent = 'Kopyala';
       copyOne.addEventListener('click', () => copyText(colText, `${isTicket ? 'Bilet' : 'Kolon'} #${col.index} kopyalandı`));
-      footer.appendChild(copyOne);
+
+      actionsWrap.appendChild(addNoteBtn);
+      actionsWrap.appendChild(copyOne);
+      footer.appendChild(actionsWrap);
 
       card.appendChild(head);
       card.appendChild(ballsRow);
@@ -917,6 +940,111 @@
     els.algorithmsModal.classList.remove('hidden');
   }
 
+  /* Notepad (Not Defteri - persistent in localStorage + .txt download for Windows Notepad) */
+  function loadNotepadText() {
+    try {
+      return localStorage.getItem(NOTEPAD_KEY) || '';
+    } catch (e) {
+      return '';
+    }
+  }
+
+  function countNotepadEntries(text) {
+    return String(text || '')
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l.length > 0 && !l.startsWith('---'))
+      .length;
+  }
+
+  function saveNotepadText(text) {
+    try {
+      localStorage.setItem(NOTEPAD_KEY, text);
+    } catch (e) {
+      // ignore storage quota errors
+    }
+    const count = countNotepadEntries(text);
+    if (els.notepadCount) els.notepadCount.textContent = String(count);
+    if (els.notepadInfoText) els.notepadInfoText.textContent = `${count} satır kayıtlı`;
+  }
+
+  function getActiveModeTag(res) {
+    const parts = [];
+    if (res.mainRef) {
+      if (res.mainRef.mode === 'boost') parts.push('İhtimal Arttır');
+      else if (res.mainRef.mode === 'simplify') parts.push('Sadeleştir');
+      if (res.mainRef.includeCold) parts.push('+Soğuk');
+    }
+    if (state.singleColumnActive) parts.push('Tek Kolon');
+    return parts.length ? ' · ' + parts.join(' ') : '';
+  }
+
+  function appendColumnToNotepad(col, res) {
+    const g = res.game;
+    const dateLabel = ZB.formatDateTR(state.drawDate);
+    const modeTag = getActiveModeTag(res);
+    const label = col.isReducedSingle
+      ? (g.type === 'ticket' ? 'Tek Bilet' : 'Tek Kolon')
+      : `${g.type === 'ticket' ? 'Bilet' : 'Kolon'} #${col.index}`;
+    const line = `[${dateLabel} ${state.drawTime} · ${g.name}${modeTag}] ${label}: ${formatColumnText(col, g)}`;
+    const existing = loadNotepadText().trimEnd();
+    const updated = existing ? `${existing}\n${line}` : line;
+    saveNotepadText(updated);
+    if (els.notepadTextarea) els.notepadTextarea.value = updated;
+    showToast(`${label} Not Defterine eklendi`);
+  }
+
+  function appendAllColumnsToNotepad() {
+    if (!state.lastResult || state.lastResult.columns.length === 0) {
+      showToast('Not Defterine eklenecek kolon yok');
+      return;
+    }
+    const res = state.lastResult;
+    const g = res.game;
+    const dateLabel = ZB.formatDateTR(state.drawDate);
+    const modeTag = getActiveModeTag(res);
+    const header = `--- ${dateLabel} ${state.drawTime} · ${g.name}${modeTag} ---`;
+    const rows = res.columns.map((c) => {
+      const label = c.isReducedSingle
+        ? (g.type === 'ticket' ? 'Tek Bilet' : 'Tek Kolon')
+        : `${g.type === 'ticket' ? 'Bilet' : 'Kolon'} ${c.index}`;
+      return `${label}: ${formatColumnText(c, g)}`;
+    });
+    const block = [header, ...rows].join('\n');
+    const existing = loadNotepadText().trimEnd();
+    const updated = existing ? `${existing}\n\n${block}` : block;
+    saveNotepadText(updated);
+    if (els.notepadTextarea) els.notepadTextarea.value = updated;
+    showToast(`${res.columns.length} ${g.type === 'ticket' ? 'bilet' : 'kolon'} Not Defterine eklendi`);
+  }
+
+  function openNotepadModal() {
+    const text = loadNotepadText();
+    els.notepadTextarea.value = text;
+    saveNotepadText(text);
+    els.notepadModal.classList.remove('hidden');
+  }
+
+  function downloadNotepadTxt() {
+    const raw = els.notepadTextarea.value || loadNotepadText();
+    if (!raw.trim()) {
+      showToast('Not Defteri boş');
+      return;
+    }
+    // Use CRLF line endings so Windows Not Defteri (Notepad) displays every line cleanly
+    const crlf = raw.replace(/\r?\n/g, '\r\n');
+    const blob = new Blob([crlf], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `zirtbirt-not-defteri-${state.drawDate}.txt`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    showToast('Not Defteri (.txt) indirildi');
+  }
+
   /* History (localStorage) */
   function loadHistory() {
     try {
@@ -1157,11 +1285,32 @@
     });
 
     els.btnReshuffle.addEventListener('click', reshuffleColumnsOnly);
+    els.btnAddAllNotepad.addEventListener('click', appendAllColumnsToNotepad);
     els.btnCopyAll.addEventListener('click', () => {
       if (state.lastResult) copyText(buildExportText(state.lastResult), 'Tüm özet ve kolonlar kopyalandı');
     });
     els.btnDownloadTxt.addEventListener('click', downloadTxt);
     els.btnSaveHistory.addEventListener('click', saveCurrentToHistory);
+
+    // Notepad Modal
+    els.btnNotepadModal.addEventListener('click', openNotepadModal);
+    els.notepadTextarea.addEventListener('input', () => {
+      saveNotepadText(els.notepadTextarea.value);
+    });
+    els.btnNotepadCopy.addEventListener('click', () => {
+      const text = els.notepadTextarea.value;
+      if (!text.trim()) {
+        showToast('Not Defteri boş');
+        return;
+      }
+      copyText(text, 'Not Defteri panoya kopyalandı');
+    });
+    els.btnNotepadDownload.addEventListener('click', downloadNotepadTxt);
+    els.btnNotepadClear.addEventListener('click', () => {
+      els.notepadTextarea.value = '';
+      saveNotepadText('');
+      showToast('Not Defteri temizlendi');
+    });
 
     // Modals
     els.btnAlgorithmsModal.addEventListener('click', openAlgorithmsModal);
@@ -1199,7 +1348,7 @@
       });
     });
 
-    [els.inspectorModal, els.algorithmsModal, els.historyModal, els.hotColdModal].forEach((backdrop) => {
+    [els.inspectorModal, els.algorithmsModal, els.historyModal, els.hotColdModal, els.notepadModal].forEach((backdrop) => {
       backdrop.addEventListener('click', (e) => {
         if (e.target === backdrop) backdrop.classList.add('hidden');
       });
@@ -1211,6 +1360,7 @@
         els.algorithmsModal.classList.add('hidden');
         els.historyModal.classList.add('hidden');
         els.hotColdModal.classList.add('hidden');
+        els.notepadModal.classList.add('hidden');
       }
     });
   }
@@ -1224,6 +1374,7 @@
     els.drawTime.value = state.drawTime;
     els.activeAlgCount.textContent = String(state.enabledAlgorithmIds.length);
     els.historyCount.textContent = String(loadHistory().length);
+    els.notepadCount.textContent = String(countNotepadEntries(loadNotepadText()));
     syncAutoPhraseA();
     bindEvents();
     runAndRender();
