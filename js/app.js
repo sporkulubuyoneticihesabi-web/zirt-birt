@@ -1,0 +1,1055 @@
+/* ZırtBırt UI Controller */
+(function (global) {
+  'use strict';
+
+  const ZB = global.ZirtBirt;
+  const HISTORY_KEY = 'zirtbirt_history_v1';
+  const HOTCOLD_KEY = 'zirtbirt_hotcold_v1';
+
+  const state = {
+    gameId: 'super-loto',
+    drawDate: '2026-12-27',
+    drawTime: '21.30',
+    columnCount: 6,
+    strategy: 'weighted',
+    includeSuperStar: true,
+    eliminationPreset: 'standard',
+    customPhraseA: false,
+    phraseA: '',
+    phraseB: ZB.DEFAULT_PHRASES.B,
+    phraseC: ZB.DEFAULT_PHRASES.C,
+    enabledAlgorithmIds: ZB.ALGORITHMS.map((a) => a.id),
+    refinement: {
+      mode: 'normal', // 'normal' | 'boost' | 'simplify'
+      includeCold: false
+    },
+    customHotCold: {},
+    lastResult: null
+  };
+
+  const els = {};
+
+  function $(id) {
+    return document.getElementById(id);
+  }
+
+  function initElements() {
+    [
+      'gameCardsGrid', 'selectedGameRulePill', 'drawDate', 'drawTime', 'columnCount',
+      'pickStrategy', 'superStarOptionRow', 'includeSuperStar', 'liveFocusPreviewText',
+      'btnRunAll', 'btnClearTop', 'btnClearResults', 'phraseAInput', 'phraseBInput', 'phraseCInput',
+      'btnResetA', 'btnResetB', 'btnResetC', 'elimPresetGroup',
+      'statACount', 'statAMax', 'statBCount', 'statBMax', 'statCCount', 'statCMax',
+      'metaA', 'metaB', 'metaC',
+      'poolABalls', 'poolBBalls', 'poolCBalls', 'poolDBalls',
+      'poolABonusWrap', 'poolABonusBalls', 'poolBBonusWrap', 'poolBBonusBalls',
+      'poolCBonusWrap', 'poolCBonusBalls', 'poolDBonusWrap', 'poolDBonusBalls',
+      'funnelA', 'funnelC', 'funnelInter', 'funnelKnocked', 'funnelFinal',
+      'finalPoolSummaryText', 'verifyBadge', 'warningBanner', 'warningText', 'btnRelaxElim',
+      'refinementStatusText', 'btnBoostHot', 'btnToggleCold', 'btnSimplify', 'btnResetRefinement',
+      'btnHotColdModal', 'hotColdModal', 'hotColdTitle', 'hotNumbersInput', 'coldNumbersInput',
+      'bonusHotColdFields', 'bonusHotInput', 'bonusColdInput', 'btnResetHotCold', 'btnSaveHotCold',
+      'columnsHeading', 'columnsGrid', 'btnReshuffle', 'btnCopyAll', 'btnDownloadTxt',
+      'btnSaveHistory', 'btnAlgorithmsModal', 'activeAlgCount', 'btnHistoryDrawer', 'historyCount',
+      'inspectorModal', 'inspectorTitle', 'inspectorBody',
+      'algorithmsModal', 'algorithmsListBody', 'btnSelectAllAlgs', 'btnApplyAlgs',
+      'historyModal', 'historyListBody', 'historyInfoText', 'btnClearHistory', 'toast'
+    ].forEach((id) => {
+      els[id] = $(id);
+    });
+  }
+
+  let toastTimer = null;
+  function showToast(msg) {
+    els.toast.textContent = msg;
+    els.toast.classList.remove('hidden');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
+      els.toast.classList.add('hidden');
+    }, 2600);
+  }
+
+  function renderGameCards() {
+    els.gameCardsGrid.innerHTML = '';
+    ZB.GAME_ORDER.forEach((id) => {
+      const g = ZB.GAMES[id];
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'game-card' + (state.gameId === id ? ' active' : '');
+      btn.style.setProperty('--card-accent', g.accent);
+      btn.setAttribute('role', 'radio');
+      btn.setAttribute('aria-checked', state.gameId === id ? 'true' : 'false');
+      btn.innerHTML = `
+        <div class="game-card-top">
+          <span class="game-card-name">${g.name}</span>
+          <span class="game-card-badge">${g.badge}</span>
+        </div>
+        <div class="game-card-meta">${g.drawDays} · ${g.defaultTime}</div>
+      `;
+      btn.addEventListener('click', () => selectGame(id));
+      els.gameCardsGrid.appendChild(btn);
+    });
+  }
+
+  function selectGame(gameId) {
+    state.gameId = gameId;
+    const game = ZB.GAMES[gameId];
+    state.drawTime = game.defaultTime;
+    els.drawTime.value = game.defaultTime;
+    els.selectedGameRulePill.textContent = game.ruleText;
+
+    if (game.optionalSuperStar) {
+      els.superStarOptionRow.classList.remove('hidden');
+    } else {
+      els.superStarOptionRow.classList.add('hidden');
+    }
+
+    renderGameCards();
+    syncAutoPhraseA();
+    runAndRender();
+  }
+
+  function syncAutoPhraseA() {
+    if (!state.customPhraseA) {
+      state.phraseA = ZB.buildStageAPhrase(state.drawDate, state.drawTime, state.gameId);
+      els.phraseAInput.value = state.phraseA;
+    }
+    els.liveFocusPreviewText.textContent = `"${state.phraseA}"`;
+  }
+
+  function formatNumber(n, isTicket) {
+    if (isTicket) return String(n);
+    return n < 10 ? '0' + n : String(n);
+  }
+
+  function createBallElement(num, className, score, onClick, isTicket) {
+    const el = document.createElement('button');
+    el.type = 'button';
+    el.className = 'ball ' + className;
+    el.textContent = formatNumber(num, isTicket);
+    if (score && score > 1) {
+      const dot = document.createElement('span');
+      dot.className = 'ball-score-dot';
+      dot.textContent = String(score);
+      dot.title = `${score} farklı algoritma üretti`;
+      el.appendChild(dot);
+    }
+    if (onClick) {
+      el.addEventListener('click', onClick);
+    }
+    return el;
+  }
+
+  function openInspector(stageLabel, num, poolObj, isTicket) {
+    const algIds = poolObj.sources.get(num) || [];
+    const algMap = {};
+    ZB.ALGORITHMS.forEach((a) => { algMap[a.id] = a; });
+
+    els.inspectorTitle.textContent = `${stageLabel} · Sayı: ${formatNumber(num, isTicket)}`;
+    const chips = algIds
+      .map((id) => `<span class="inspector-chip">${algMap[id] ? algMap[id].name : id}</span>`)
+      .join('');
+
+    els.inspectorBody.innerHTML = `
+      <p class="muted" style="margin:0;">
+        Bu sayı <strong>${stageLabel}</strong> içinde <strong>${algIds.length} farklı algoritma</strong> tarafından üretildi.
+      </p>
+      <div class="inspector-chips">${chips || '<span class="muted">Kaynak bulunamadı</span>'}</div>
+      <div style="font-size:12px; color:#94a3b8; border-top:1px solid rgba(148,163,184,0.15); padding-top:10px;">
+        Odak Cümlesi: <em>"${poolObj.phrase}"</em>
+      </div>
+    `;
+    els.inspectorModal.classList.remove('hidden');
+  }
+
+  function loadCustomHotCold() {
+    try {
+      const raw = localStorage.getItem(HOTCOLD_KEY);
+      return raw ? JSON.parse(raw) : {};
+    } catch (e) {
+      return {};
+    }
+  }
+
+  function saveCustomHotCold(obj) {
+    state.customHotCold = obj;
+    try {
+      localStorage.setItem(HOTCOLD_KEY, JSON.stringify(obj));
+    } catch (e) {
+      // ignore storage errors
+    }
+  }
+
+  function getHotColdForGame(gameId) {
+    const def = ZB.DEFAULT_HOT_COLD[gameId] || { hot: [], cold: [] };
+    const custom = state.customHotCold[gameId];
+    if (!custom) return def;
+    return {
+      hot: Array.isArray(custom.hot) ? custom.hot : def.hot,
+      cold: Array.isArray(custom.cold) ? custom.cold : def.cold,
+      bonusHot: Array.isArray(custom.bonusHot) ? custom.bonusHot : def.bonusHot,
+      bonusCold: Array.isArray(custom.bonusCold) ? custom.bonusCold : def.bonusCold
+    };
+  }
+
+  function parseNumberList(str, min, max) {
+    const parts = String(str || '').split(/[^0-9]+/).filter(Boolean);
+    const out = [];
+    const seen = new Set();
+    parts.forEach((p) => {
+      const n = parseInt(p, 10);
+      if (!isNaN(n) && n >= min && n <= max && !seen.has(n)) {
+        seen.add(n);
+        out.push(n);
+      }
+    });
+    return out;
+  }
+
+  function openFinalInspector(num, rangeEval, refInfo, isTicket) {
+    const algMap = {};
+    ZB.ALGORITHMS.forEach((a) => { algMap[a.id] = a; });
+    const srcA = rangeEval.poolA.sources.get(num) || [];
+    const srcC = rangeEval.poolC.sources.get(num) || [];
+    const srcB = rangeEval.poolB.sources.get(num) || [];
+    const isKnocked = srcB.length > 0;
+    const hotSet = new Set(refInfo ? refInfo.hotNumbers : []);
+    const coldSet = new Set(refInfo ? refInfo.coldNumbers : []);
+    const workingSet = new Set(refInfo ? refInfo.workingPool : rangeEval.finalPool);
+    const addedColdSet = new Set(refInfo ? refInfo.addedCold : []);
+
+    let statusHtml;
+    if (isKnocked) {
+      statusHtml = '<strong style="color:#fb7185;">B Aşaması Tarafından Elendi (Kullanılmayacak)</strong>';
+    } else if (addedColdSet.has(num)) {
+      statusHtml = '<strong style="color:#7dd3fc;">❄️ Az Çıkan Soğuk Sayı Olarak Aktif Havuza Eklendi</strong>';
+    } else if (!workingSet.has(num)) {
+      statusHtml = '<strong style="color:#94a3b8;">Final Havuzdaydı, ancak aktif filtre (İhtimal Arttır / Sadeleştir) tarafından çıkarıldı</strong>';
+    } else if (hotSet.has(num)) {
+      statusHtml = `<strong style="color:#fb923c;">🔥 Aktif Havuzda (Sıcak Sayı) · Güç Puanı: ${srcA.length + srcC.length}</strong>`;
+    } else {
+      statusHtml = `<strong style="color:#fbbf24;">Aktif Final Havuzda · Toplam Güç Puanı: ${srcA.length + srcC.length}</strong>`;
+    }
+
+    const tags = [];
+    if (hotSet.has(num)) tags.push('<span class="inspector-chip" style="color:#fdba74; border-color:rgba(249,115,22,0.45); background:rgba(249,115,22,0.14);">🔥 Sıcak Sayı</span>');
+    if (coldSet.has(num)) tags.push('<span class="inspector-chip" style="color:#7dd3fc; border-color:rgba(56,189,248,0.45); background:rgba(56,189,248,0.14);">❄️ Soğuk Sayı</span>');
+
+    els.inspectorTitle.textContent = `D Aşaması Analizi · Sayı: ${formatNumber(num, isTicket)}`;
+    const renderList = (ids) =>
+      ids.length
+        ? ids.map((id) => `<span class="inspector-chip">${algMap[id] ? algMap[id].shortName : id}</span>`).join('')
+        : '<span class="muted" style="font-size:12px;">Bu aşamada üretilmedi</span>';
+
+    els.inspectorBody.innerHTML = `
+      <p style="margin:0; font-size:13.5px;">Durum: ${statusHtml}</p>
+      ${tags.length ? `<div class="inspector-chips">${tags.join('')}</div>` : ''}
+      <div>
+        <div style="font-size:12px; color:#34d399; font-weight:700; margin-bottom:5px;">Birincil Havuz (A) Kaynakları (${srcA.length})</div>
+        <div class="inspector-chips">${renderList(srcA)}</div>
+      </div>
+      <div>
+        <div style="font-size:12px; color:#7dd3fc; font-weight:700; margin-bottom:5px;">Üçüncül Havuz (C) Kaynakları (${srcC.length})</div>
+        <div class="inspector-chips">${renderList(srcC)}</div>
+      </div>
+      ${
+        isKnocked
+          ? `<div>
+               <div style="font-size:12px; color:#fb7185; font-weight:700; margin-bottom:5px;">İkincil Havuz (B - Eleme) Kaynakları (${srcB.length})</div>
+               <div class="inspector-chips">${renderList(srcB)}</div>
+             </div>`
+          : ''
+      }
+    `;
+    els.inspectorModal.classList.remove('hidden');
+  }
+
+  function renderPoolBalls(container, poolObj, ballClass, stageLabel, isTicket) {
+    container.innerHTML = '';
+    if (poolObj.numbers.length === 0) {
+      container.innerHTML = '<span class="muted" style="font-size:12.5px;">Sayı üretilmedi.</span>';
+      return;
+    }
+    poolObj.numbers.forEach((n) => {
+      const score = poolObj.scores.get(n) || 1;
+      container.appendChild(
+        createBallElement(n, ballClass, score, () => openInspector(stageLabel, n, poolObj, isTicket), isTicket)
+      );
+    });
+  }
+
+  function renderStageDPool(container, rangeEval, refInfo, isTicket) {
+    container.innerHTML = '';
+    const knockedSet = new Set(rangeEval.knockedOut);
+    const workingSet = new Set(refInfo ? refInfo.workingPool : rangeEval.finalPool);
+    const hotSet = new Set(refInfo ? refInfo.hotNumbers : []);
+    const coldSet = new Set(refInfo ? refInfo.coldNumbers : []);
+    const addedColdSet = new Set(refInfo ? refInfo.addedCold : []);
+
+    // Display union of intersection numbers + any newly added cold numbers, sorted
+    const displaySet = new Set(rangeEval.intersection);
+    if (refInfo && refInfo.addedCold) {
+      refInfo.addedCold.forEach((n) => displaySet.add(n));
+    }
+    const displayNums = Array.from(displaySet).sort((a, b) => a - b);
+
+    if (displayNums.length === 0) {
+      container.innerHTML = '<span class="muted" style="font-size:12.5px;">Gösterilecek sayı bulunamadı.</span>';
+      return;
+    }
+
+    displayNums.forEach((n) => {
+      let cls = 'ball-final';
+      let score = null;
+      if (knockedSet.has(n)) {
+        cls = 'ball-knocked';
+      } else if (addedColdSet.has(n) || (refInfo && refInfo.includeCold && workingSet.has(n) && coldSet.has(n))) {
+        cls = 'ball-cold';
+        score = rangeEval.finalScores.get(n) || null;
+      } else if (!workingSet.has(n)) {
+        cls = 'ball-filtered-out';
+      } else if (refInfo && refInfo.mode === 'boost' && hotSet.has(n)) {
+        cls = 'ball-hot';
+        score = rangeEval.finalScores.get(n);
+      } else {
+        cls = 'ball-final';
+        score = rangeEval.finalScores.get(n);
+      }
+
+      container.appendChild(
+        createBallElement(n, cls, score, () => openFinalInspector(n, rangeEval, refInfo, isTicket), isTicket)
+      );
+    });
+  }
+
+  function updateRefinementUI(res) {
+    const ref = res.mainRef;
+    const baseCount = res.main.finalPool.length;
+    const activeCount = ref.workingPool.length;
+
+    els.btnBoostHot.classList.toggle('active', ref.mode === 'boost');
+    els.btnSimplify.classList.toggle('active', ref.mode === 'simplify');
+    els.btnToggleCold.classList.toggle('active', ref.includeCold);
+    els.btnToggleCold.setAttribute('aria-pressed', ref.includeCold ? 'true' : 'false');
+
+    const parts = [];
+    if (ref.mode === 'boost') {
+      parts.push(`🔥 İhtimal Arttır: Final (${baseCount}) ∩ Sıcak (${ref.hotNumbers.length}) = ${baseCount - ref.filteredOutByHot.length}`);
+    } else if (ref.mode === 'simplify') {
+      parts.push(`✂️ Sadeleştir: Final (${baseCount}) − ${ref.removedHot.length} sıcak − ${ref.removedCold.length} soğuk = ${activeCount} nötr sayı`);
+    } else {
+      parts.push(`Saf Final Havuz (${baseCount} sayı)`);
+    }
+
+    if (ref.includeCold) {
+      const coldSet = new Set(ref.coldNumbers);
+      const totalColdInWorking = ref.workingPool.filter((n) => coldSet.has(n)).length;
+      const coldDetail = ref.addedCold.length > 0
+        ? `+ ❄️ ${ref.addedCold.length} yeni soğuk sayı eklendi (toplam ${totalColdInWorking} soğuk aktif)`
+        : `❄️ Soğuk sayılar dahil (${totalColdInWorking} soğuk aktif)`;
+      parts.push(coldDetail + (ref.coldBlockedByB.length ? ` · ${ref.coldBlockedByB.length} soğuk B'de yasaklı` : ''));
+    }
+
+    els.refinementStatusText.textContent = `${parts.join(' · ')} → Aktif Havuz: ${activeCount} sayı`;
+    els.finalPoolSummaryText.textContent = `Aktif Havuz: ${activeCount} sayı` +
+      (res.bonusRef ? ` · +1 Havuzu: ${res.bonusRef.workingPool.length} sayı` : '');
+  }
+
+  function renderColumns(res) {
+    const { game, columns, verifiedZeroB, warning } = res;
+    const isTicket = game.type === 'ticket';
+
+    els.columnsHeading.textContent = isTicket
+      ? `Üretilen Milli Piyango Biletleri (${columns.length} Adet)`
+      : `Üretilen ${game.name} Kolonları (${columns.length} Adet)`;
+
+    if (verifiedZeroB) {
+      els.verifyBadge.className = 'verify-badge';
+      els.verifyBadge.textContent = '✓ Doğrulandı: B havuzundan 0 sayı kullanıldı';
+    } else {
+      els.verifyBadge.className = 'verify-badge error';
+      els.verifyBadge.textContent = '⚠ Uyarı: Eleme kuralı ihlali tespit edildi';
+    }
+
+    if (warning) {
+      els.warningText.textContent = warning;
+      els.warningBanner.classList.remove('hidden');
+    } else {
+      els.warningBanner.classList.add('hidden');
+    }
+
+    els.columnsGrid.innerHTML = '';
+    if (columns.length === 0) {
+      els.columnsGrid.innerHTML = '<div class="muted" style="padding:10px 0;">Kolon üretilemedi. Eleme yoğunluğunu daraltıp tekrar deneyin.</div>';
+      return;
+    }
+
+    columns.forEach((col) => {
+      const card = document.createElement('div');
+      card.className = 'column-card';
+
+      const oddCount = col.numbers.filter((n) => n % 2 !== 0).length;
+      const evenCount = col.numbers.length - oddCount;
+      const colText = formatColumnText(col, game);
+
+      const head = document.createElement('div');
+      head.className = 'column-card-head';
+      head.innerHTML = `
+        <span class="column-label">${isTicket ? 'Bilet' : 'Kolon'} #${col.index}</span>
+        <span>${oddCount} Tek · ${evenCount} Çift</span>
+      `;
+
+      const ballsRow = document.createElement('div');
+      ballsRow.className = 'column-balls';
+
+      col.numbers.forEach((n) => {
+        const b = document.createElement('span');
+        b.className = 'ball ' + (isTicket ? 'ball-ticket' : 'ball-final');
+        b.style.cursor = 'default';
+        b.textContent = formatNumber(n, isTicket);
+        ballsRow.appendChild(b);
+      });
+
+      if (col.bonus !== null && col.bonus !== undefined) {
+        const plus = document.createElement('span');
+        plus.className = 'plus-sep';
+        plus.textContent = '+';
+        ballsRow.appendChild(plus);
+
+        const bonusBall = document.createElement('span');
+        bonusBall.className = 'ball ball-bonus';
+        bonusBall.style.cursor = 'default';
+        bonusBall.title = game.hasBonus ? game.bonus.label : 'SüperStar';
+        bonusBall.textContent = formatNumber(col.bonus, false);
+        ballsRow.appendChild(bonusBall);
+      }
+
+      const footer = document.createElement('div');
+      footer.className = 'ticket-copy-row';
+      footer.innerHTML = `<span>${colText}</span>`;
+
+      const copyOne = document.createElement('button');
+      copyOne.type = 'button';
+      copyOne.className = 'btn-link';
+      copyOne.textContent = 'Kopyala';
+      copyOne.addEventListener('click', () => copyText(colText, `${isTicket ? 'Bilet' : 'Kolon'} #${col.index} kopyalandı`));
+      footer.appendChild(copyOne);
+
+      card.appendChild(head);
+      card.appendChild(ballsRow);
+      card.appendChild(footer);
+      els.columnsGrid.appendChild(card);
+    });
+  }
+
+  function formatColumnText(col, game) {
+    if (game.type === 'ticket') {
+      return col.numbers.join('');
+    }
+    const base = col.numbers.map((n) => formatNumber(n, false)).join(' - ');
+    if (col.bonus !== null && col.bonus !== undefined) {
+      const label = game.hasBonus ? 'ŞT' : 'SS';
+      return `${base}  + ${label}:${formatNumber(col.bonus, false)}`;
+    }
+    return base;
+  }
+
+  function renderResult(res) {
+    state.lastResult = res;
+    const { game, main, bonus } = res;
+    const isTicket = game.type === 'ticket';
+
+    // Stage stats
+    els.statACount.textContent = main.poolA.numbers.length;
+    els.statAMax.textContent = `/ ${main.span}`;
+    els.statBCount.textContent = main.poolB.numbers.length;
+    els.statBMax.textContent = `/ ${main.span}`;
+    els.statCCount.textContent = main.poolC.numbers.length;
+    els.statCMax.textContent = `/ ${main.span}`;
+
+    els.metaA.textContent = `${main.poolA.tokenStats.letterCount} harf · ${main.poolA.tokenStats.digitCount} rakam · SHA:${main.poolA.hashPreview}`;
+    els.metaB.textContent = `${main.poolB.tokenStats.letterCount} harf · ${main.poolB.tokenStats.wordCount} kelime · SHA:${main.poolB.hashPreview}`;
+    els.metaC.textContent = `${main.poolC.tokenStats.letterCount} harf · ${main.poolC.tokenStats.wordCount} kelime · SHA:${main.poolC.hashPreview}`;
+
+    // Render A, B, C main pools
+    renderPoolBalls(els.poolABalls, main.poolA, 'ball-a', 'A Aşaması (Birincil Havuz)', isTicket);
+    renderPoolBalls(els.poolBBalls, main.poolB, 'ball-b', 'B Aşaması (İkincil / Eleme Havuzu)', isTicket);
+    renderPoolBalls(els.poolCBalls, main.poolC, 'ball-c', 'C Aşaması (Üçüncül Havuz)', isTicket);
+
+    // Bonus subpools (Şans Topu +1)
+    if (bonus) {
+      els.poolABonusWrap.classList.remove('hidden');
+      els.poolBBonusWrap.classList.remove('hidden');
+      els.poolCBonusWrap.classList.remove('hidden');
+      els.poolDBonusWrap.classList.remove('hidden');
+      renderPoolBalls(els.poolABonusBalls, bonus.poolA, 'ball-a', 'A Aşaması (+1 Şans Topu)', false);
+      renderPoolBalls(els.poolBBonusBalls, bonus.poolB, 'ball-b', 'B Aşaması (+1 Elenenler)', false);
+      renderPoolBalls(els.poolCBonusBalls, bonus.poolC, 'ball-c', 'C Aşaması (+1 Şans Topu)', false);
+      renderStageDPool(els.poolDBonusBalls, bonus, res.bonusRef, false);
+    } else {
+      els.poolABonusWrap.classList.add('hidden');
+      els.poolBBonusWrap.classList.add('hidden');
+      els.poolCBonusWrap.classList.add('hidden');
+      els.poolDBonusWrap.classList.add('hidden');
+    }
+
+    // Funnel stats
+    els.funnelA.textContent = main.poolA.numbers.length;
+    els.funnelC.textContent = main.poolC.numbers.length;
+    els.funnelInter.textContent = main.intersection.length;
+    els.funnelKnocked.textContent = main.knockedOut.length;
+    els.funnelFinal.textContent = res.mainRef ? res.mainRef.workingPool.length : main.finalPool.length;
+
+    updateRefinementUI(res);
+
+    // Stage D pool
+    renderStageDPool(els.poolDBalls, main, res.mainRef, isTicket);
+
+    // Generated columns
+    renderColumns(res);
+  }
+
+  function runAndRender() {
+    state.phraseA = els.phraseAInput.value.trim() || ZB.buildStageAPhrase(state.drawDate, state.drawTime, state.gameId);
+    state.phraseB = els.phraseBInput.value.trim() || ZB.DEFAULT_PHRASES.B;
+    state.phraseC = els.phraseCInput.value.trim() || ZB.DEFAULT_PHRASES.C;
+    state.columnCount = Math.max(1, Math.min(30, parseInt(els.columnCount.value, 10) || 6));
+    state.strategy = els.pickStrategy.value;
+    state.includeSuperStar = els.includeSuperStar.checked;
+
+    els.liveFocusPreviewText.textContent = `"${state.phraseA}"`;
+
+    const res = ZB.runPipeline({
+      gameId: state.gameId,
+      drawDate: state.drawDate,
+      drawTime: state.drawTime,
+      phraseA: state.phraseA,
+      phraseB: state.phraseB,
+      phraseC: state.phraseC,
+      columnCount: state.columnCount,
+      strategy: state.strategy,
+      includeSuperStar: state.includeSuperStar,
+      eliminationPreset: state.eliminationPreset,
+      enabledAlgorithmIds: state.enabledAlgorithmIds,
+      refinement: { ...state.refinement },
+      hotCold: getHotColdForGame(state.gameId)
+    });
+
+    renderResult(res);
+  }
+
+  function applyRefinementAndRegenerate(toastMsg) {
+    if (!state.lastResult) return runAndRender();
+    state.columnCount = Math.max(1, Math.min(30, parseInt(els.columnCount.value, 10) || 6));
+    state.strategy = els.pickStrategy.value;
+    state.includeSuperStar = els.includeSuperStar.checked;
+
+    const refreshed = ZB.generateColumns(state.lastResult, state.lastResult.game, {
+      columnCount: state.columnCount,
+      strategy: state.strategy,
+      includeSuperStar: state.includeSuperStar,
+      refinement: { ...state.refinement },
+      hotCold: getHotColdForGame(state.gameId)
+    });
+
+    state.lastResult.columns = refreshed.columns;
+    state.lastResult.mainRef = refreshed.mainRef;
+    state.lastResult.bonusRef = refreshed.bonusRef;
+    state.lastResult.verifiedZeroB = refreshed.verifiedZeroB;
+    state.lastResult.violations = refreshed.violations;
+    state.lastResult.warning = refreshed.warning;
+
+    const isTicket = state.lastResult.game.type === 'ticket';
+    els.funnelFinal.textContent = refreshed.mainRef.workingPool.length;
+    updateRefinementUI(state.lastResult);
+    renderStageDPool(els.poolDBalls, state.lastResult.main, refreshed.mainRef, isTicket);
+    if (state.lastResult.bonus) {
+      renderStageDPool(els.poolDBonusBalls, state.lastResult.bonus, refreshed.bonusRef, false);
+    }
+    renderColumns(state.lastResult);
+    if (toastMsg) showToast(toastMsg);
+  }
+
+  function clearScreen() {
+    state.lastResult = null;
+    state.customPhraseA = false;
+    state.refinement = { mode: 'normal', includeCold: false };
+
+    const game = ZB.GAMES[state.gameId];
+    const span = game.max - game.min + 1;
+
+    syncAutoPhraseA();
+    els.phraseBInput.value = ZB.DEFAULT_PHRASES.B;
+    els.phraseCInput.value = ZB.DEFAULT_PHRASES.C;
+    state.phraseB = ZB.DEFAULT_PHRASES.B;
+    state.phraseC = ZB.DEFAULT_PHRASES.C;
+
+    els.statACount.textContent = '0';
+    els.statAMax.textContent = `/ ${span}`;
+    els.statBCount.textContent = '0';
+    els.statBMax.textContent = `/ ${span}`;
+    els.statCCount.textContent = '0';
+    els.statCMax.textContent = `/ ${span}`;
+
+    els.metaA.textContent = 'Temizlendi — hesaplama bekleniyor';
+    els.metaB.textContent = 'Temizlendi — hesaplama bekleniyor';
+    els.metaC.textContent = 'Temizlendi — hesaplama bekleniyor';
+
+    const emptyHtml = '<span class="muted" style="font-size:12.5px;">Temizlendi.</span>';
+    els.poolABalls.innerHTML = emptyHtml;
+    els.poolBBalls.innerHTML = emptyHtml;
+    els.poolCBalls.innerHTML = emptyHtml;
+    els.poolDBalls.innerHTML = emptyHtml;
+
+    els.poolABonusBalls.innerHTML = '';
+    els.poolBBonusBalls.innerHTML = '';
+    els.poolCBonusBalls.innerHTML = '';
+    els.poolDBonusBalls.innerHTML = '';
+    els.poolABonusWrap.classList.add('hidden');
+    els.poolBBonusWrap.classList.add('hidden');
+    els.poolCBonusWrap.classList.add('hidden');
+    els.poolDBonusWrap.classList.add('hidden');
+
+    els.funnelA.textContent = '0';
+    els.funnelC.textContent = '0';
+    els.funnelInter.textContent = '0';
+    els.funnelKnocked.textContent = '0';
+    els.funnelFinal.textContent = '0';
+
+    els.btnBoostHot.classList.remove('active');
+    els.btnSimplify.classList.remove('active');
+    els.btnToggleCold.classList.remove('active');
+    els.btnToggleCold.setAttribute('aria-pressed', 'false');
+    els.refinementStatusText.textContent = 'Temizlendi — yeni hesaplama için "Havuzları Hesapla ve Kolonları Üret" butonuna basın';
+    els.finalPoolSummaryText.textContent = '';
+
+    els.verifyBadge.className = 'verify-badge';
+    els.verifyBadge.textContent = 'Temizlendi · Hesaplama bekleniyor';
+    els.warningBanner.classList.add('hidden');
+
+    els.columnsHeading.textContent = game.type === 'ticket'
+      ? 'Üretilen Milli Piyango Biletleri (0 Adet)'
+      : `Üretilen ${game.name} Kolonları (0 Adet)`;
+    els.columnsGrid.innerHTML = '<div class="muted" style="padding:10px 0;">Ekran temizlendi. Yeni kolon üretmek için <strong>"Havuzları Hesapla ve Kolonları Üret"</strong> butonuna basın.</div>';
+
+    showToast('Ekran, havuzlar ve kolonlar temizlendi');
+  }
+
+  function reshuffleColumnsOnly() {
+    applyRefinementAndRegenerate('Aynı aktif havuzdan yeni kolonlar üretildi');
+  }
+
+  function openHotColdModal() {
+    const game = ZB.GAMES[state.gameId];
+    const hc = getHotColdForGame(state.gameId);
+    els.hotColdTitle.textContent = `${game.name} — Sıcak ve Soğuk Sayılar`;
+    els.hotNumbersInput.value = (hc.hot || []).join(', ');
+    els.coldNumbersInput.value = (hc.cold || []).join(', ');
+
+    if (game.hasBonus) {
+      els.bonusHotColdFields.classList.remove('hidden');
+      els.bonusHotInput.value = (hc.bonusHot || []).join(', ');
+      els.bonusColdInput.value = (hc.bonusCold || []).join(', ');
+    } else {
+      els.bonusHotColdFields.classList.add('hidden');
+    }
+    els.hotColdModal.classList.remove('hidden');
+  }
+
+  function buildExportText(res) {
+    const g = res.game;
+    const activeNums = res.mainRef ? res.mainRef.workingPool : res.main.finalPool;
+    const refModeLabel = res.mainRef
+      ? (res.mainRef.mode === 'boost' ? 'İhtimal Arttır (Sıcak Kesişim)' : res.mainRef.mode === 'simplify' ? 'Sadeleştir (Sıcak & Soğuk Çıkarıldı)' : 'Normal Final Havuz') +
+        (res.mainRef.includeCold ? ' + Az Çıkan Soğuklar Eklendi' : '')
+      : 'Normal Final Havuz';
+    const lines = [
+      `=== ZIRT BIRT KOLON STÜDYOSU ===`,
+      `Oyun: ${g.name} (${g.ruleText})`,
+      `Tarih / Saat: ${ZB.formatDateTR(state.drawDate)} · ${state.drawTime}`,
+      `A Odak Cümlesi: ${res.config.phraseA}`,
+      `B Eleme Cümlesi: ${res.config.phraseB}`,
+      `C Odak Cümlesi: ${res.config.phraseC}`,
+      `Havuz Özeti: A(${res.main.poolA.numbers.length}) ∩ C(${res.main.poolC.numbers.length}) = Kesişim(${res.main.intersection.length}) - B(${res.main.knockedOut.length}) => Final(${res.main.finalPool.length})`,
+      `Aktif Filtre: ${refModeLabel} => Kullanılan Havuz (${activeNums.length})`,
+      `Elenen (Yasaklı) B Havuzu: ${res.main.poolB.numbers.join(', ')}`,
+      `Aktif Havuz: ${activeNums.join(', ')}`,
+      `--------------------------------`,
+      ...res.columns.map((c) => `${g.type === 'ticket' ? 'Bilet' : 'Kolon'} ${c.index}: ${formatColumnText(c, g)}`)
+    ];
+    return lines.join('\n');
+  }
+
+  function copyText(text, successMsg) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(
+        () => showToast(successMsg || 'Panoya kopyalandı'),
+        () => fallbackCopy(text, successMsg)
+      );
+    } else {
+      fallbackCopy(text, successMsg);
+    }
+  }
+
+  function fallbackCopy(text, successMsg) {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    try {
+      document.execCommand('copy');
+      showToast(successMsg || 'Panoya kopyalandı');
+    } catch (e) {
+      showToast('Kopyalama desteklenmedi');
+    }
+    document.body.removeChild(ta);
+  }
+
+  function downloadTxt() {
+    if (!state.lastResult) return;
+    const text = buildExportText(state.lastResult);
+    const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `zirtbirt-${state.gameId}-${state.drawDate}.txt`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    showToast('TXT dosyası indirildi');
+  }
+
+  /* Algorithms Modal */
+  function openAlgorithmsModal() {
+    const res = state.lastResult;
+    const mapByAlg = (pool) => {
+      const m = {};
+      if (pool && pool.byAlgorithm) {
+        pool.byAlgorithm.forEach((e) => { m[e.id] = e.numbers; });
+      }
+      return m;
+    };
+    const aOut = res ? mapByAlg(res.main.poolA) : {};
+    const bOut = res ? mapByAlg(res.main.poolB) : {};
+    const cOut = res ? mapByAlg(res.main.poolC) : {};
+
+    els.algorithmsListBody.innerHTML = '';
+    ZB.ALGORITHMS.forEach((alg, idx) => {
+      const checked = state.enabledAlgorithmIds.includes(alg.id);
+      const item = document.createElement('div');
+      item.className = 'alg-item';
+      item.innerHTML = `
+        <div class="alg-item-head">
+          <label class="checkbox-label">
+            <input type="checkbox" class="alg-toggle" value="${alg.id}" ${checked ? 'checked' : ''} />
+            <strong>${idx + 1}. ${alg.name}</strong>
+          </label>
+        </div>
+        <p class="alg-item-desc">${alg.description}</p>
+        <div class="alg-stage-outputs">
+          <div class="alg-out-a">A (${(aOut[alg.id] || []).length}): ${(aOut[alg.id] || []).join(', ') || '—'}</div>
+          <div class="alg-out-b">B (${(bOut[alg.id] || []).length}): ${(bOut[alg.id] || []).join(', ') || '—'}</div>
+          <div class="alg-out-c">C (${(cOut[alg.id] || []).length}): ${(cOut[alg.id] || []).join(', ') || '—'}</div>
+        </div>
+      `;
+      els.algorithmsListBody.appendChild(item);
+    });
+    els.algorithmsModal.classList.remove('hidden');
+  }
+
+  /* History (localStorage) */
+  function loadHistory() {
+    try {
+      const raw = localStorage.getItem(HISTORY_KEY);
+      return raw ? JSON.parse(raw) : [];
+    } catch (e) {
+      return [];
+    }
+  }
+
+  function saveHistoryList(list) {
+    try {
+      localStorage.setItem(HISTORY_KEY, JSON.stringify(list));
+    } catch (e) {
+      // ignore storage quota errors
+    }
+    els.historyCount.textContent = String(list.length);
+  }
+
+  function saveCurrentToHistory() {
+    if (!state.lastResult || state.lastResult.columns.length === 0) {
+      showToast('Kaydedilecek kolon yok');
+      return;
+    }
+    const list = loadHistory();
+    const res = state.lastResult;
+    const entry = {
+      id: Date.now(),
+      savedAt: new Date().toLocaleString('tr-TR'),
+      gameId: res.game.id,
+      gameName: res.game.name,
+      drawDate: ZB.formatDateTR(state.drawDate),
+      drawTime: state.drawTime,
+      phraseA: res.config.phraseA,
+      finalCount: res.main.finalPool.length,
+      eliminatedCount: res.main.poolB.numbers.length,
+      columnsText: res.columns.map((c) => `${res.game.type === 'ticket' ? 'Bilet' : 'Kolon'} ${c.index}: ${formatColumnText(c, res.game)}`).join('\n')
+    };
+    list.unshift(entry);
+    if (list.length > 50) list.pop();
+    saveHistoryList(list);
+    showToast('Üretim geçmişe kaydedildi');
+  }
+
+  function renderHistoryModal() {
+    const list = loadHistory();
+    els.historyInfoText.textContent = `Toplam ${list.length} kayıt`;
+    els.historyListBody.innerHTML = '';
+
+    if (list.length === 0) {
+      els.historyListBody.innerHTML = '<div class="muted">Henüz kaydedilmiş üretim yok. D aşamasındaki "Geçmişe Kaydet" butonunu kullanabilirsin.</div>';
+      return;
+    }
+
+    list.forEach((item) => {
+      const div = document.createElement('div');
+      div.className = 'history-item';
+      div.innerHTML = `
+        <div class="history-item-head">
+          <div>
+            <strong>${item.gameName}</strong> · ${item.drawDate} (${item.drawTime})
+            <div class="muted" style="font-size:11.5px;">Kayıt: ${item.savedAt} · Final Havuz: ${item.finalCount} · Elenen(B): ${item.eliminatedCount}</div>
+          </div>
+          <div style="display:flex; gap:8px;">
+            <button type="button" class="btn btn-sm btn-ghost hist-copy">Kopyala</button>
+            <button type="button" class="btn btn-sm btn-danger-ghost hist-del">Sil</button>
+          </div>
+        </div>
+        <div class="muted" style="font-size:12px;">"${item.phraseA}"</div>
+        <div class="history-cols">${item.columnsText}</div>
+      `;
+      div.querySelector('.hist-copy').addEventListener('click', () => {
+        copyText(`${item.gameName} (${item.drawDate} ${item.drawTime})\n${item.columnsText}`, 'Geçmiş kolonlar kopyalandı');
+      });
+      div.querySelector('.hist-del').addEventListener('click', () => {
+        const updated = loadHistory().filter((x) => x.id !== item.id);
+        saveHistoryList(updated);
+        renderHistoryModal();
+      });
+      els.historyListBody.appendChild(div);
+    });
+  }
+
+  function bindEvents() {
+    els.drawDate.addEventListener('change', () => {
+      state.drawDate = els.drawDate.value;
+      syncAutoPhraseA();
+      runAndRender();
+    });
+
+    els.drawTime.addEventListener('input', () => {
+      state.drawTime = els.drawTime.value;
+      syncAutoPhraseA();
+    });
+    els.drawTime.addEventListener('change', () => {
+      runAndRender();
+    });
+
+    els.columnCount.addEventListener('change', () => reshuffleColumnsOnly());
+    els.pickStrategy.addEventListener('change', () => reshuffleColumnsOnly());
+    els.includeSuperStar.addEventListener('change', () => reshuffleColumnsOnly());
+
+    els.phraseAInput.addEventListener('input', () => {
+      state.customPhraseA = true;
+      state.phraseA = els.phraseAInput.value;
+      els.liveFocusPreviewText.textContent = `"${state.phraseA}"`;
+    });
+
+    els.btnResetA.addEventListener('click', () => {
+      state.customPhraseA = false;
+      syncAutoPhraseA();
+      runAndRender();
+    });
+
+    els.btnResetB.addEventListener('click', () => {
+      els.phraseBInput.value = ZB.DEFAULT_PHRASES.B;
+      state.phraseB = ZB.DEFAULT_PHRASES.B;
+      runAndRender();
+    });
+
+    els.btnResetC.addEventListener('click', () => {
+      els.phraseCInput.value = ZB.DEFAULT_PHRASES.C;
+      state.phraseC = ZB.DEFAULT_PHRASES.C;
+      runAndRender();
+    });
+
+    // Elimination intensity segmented control
+    els.elimPresetGroup.querySelectorAll('.seg-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        els.elimPresetGroup.querySelectorAll('.seg-btn').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        state.eliminationPreset = btn.getAttribute('data-preset');
+        runAndRender();
+      });
+    });
+
+    els.btnRelaxElim.addEventListener('click', () => {
+      state.eliminationPreset = 'narrow';
+      els.elimPresetGroup.querySelectorAll('.seg-btn').forEach((b) => {
+        b.classList.toggle('active', b.getAttribute('data-preset') === 'narrow');
+      });
+      runAndRender();
+    });
+
+    els.btnRunAll.addEventListener('click', () => {
+      runAndRender();
+      showToast('A → B → C → D havuzları güncellendi ve kolonlar üretildi');
+    });
+
+    els.btnClearTop.addEventListener('click', clearScreen);
+    els.btnClearResults.addEventListener('click', clearScreen);
+
+    // Stage D Refinement buttons (İhtimal Arttır / Az Çıkanları Ekle / Sadeleştir / Normal Havuz)
+    els.btnBoostHot.addEventListener('click', () => {
+      state.refinement.mode = 'boost';
+      applyRefinementAndRegenerate('🔥 İhtimal Arttır: Final havuz ∩ sıcak sayılar kesişiminden kolonlar yenilendi');
+    });
+
+    els.btnToggleCold.addEventListener('click', () => {
+      if (state.refinement.mode === 'simplify') {
+        state.refinement.mode = 'normal';
+        state.refinement.includeCold = true;
+      } else {
+        state.refinement.includeCold = !state.refinement.includeCold;
+      }
+      applyRefinementAndRegenerate(
+        state.refinement.includeCold
+          ? '❄️ Az çıkan soğuk sayılar havuza eklendi ve kolonlar yenilendi'
+          : 'Soğuk sayı eklemesi kapatıldı, kolonlar yenilendi'
+      );
+    });
+
+    els.btnSimplify.addEventListener('click', () => {
+      state.refinement.mode = 'simplify';
+      state.refinement.includeCold = false;
+      applyRefinementAndRegenerate('✂️ Sadeleştirildi: Sıcak ve soğuk sayılar çıkarılıp kalanlardan kolon üretildi');
+    });
+
+    els.btnResetRefinement.addEventListener('click', () => {
+      state.refinement.mode = 'normal';
+      state.refinement.includeCold = false;
+      applyRefinementAndRegenerate('↺ Saf Final Havuza dönüldü ve kolonlar yenilendi');
+    });
+
+    els.btnHotColdModal.addEventListener('click', openHotColdModal);
+
+    els.btnResetHotCold.addEventListener('click', () => {
+      const updated = { ...state.customHotCold };
+      delete updated[state.gameId];
+      saveCustomHotCold(updated);
+      openHotColdModal();
+      applyRefinementAndRegenerate('Varsayılan sıcak/soğuk istatistiklerine dönüldü');
+    });
+
+    els.btnSaveHotCold.addEventListener('click', () => {
+      const game = ZB.GAMES[state.gameId];
+      const hot = parseNumberList(els.hotNumbersInput.value, game.min, game.max);
+      const hotSet = new Set(hot);
+      const cold = parseNumberList(els.coldNumbersInput.value, game.min, game.max).filter((n) => !hotSet.has(n));
+      const entry = { hot, cold };
+
+      if (game.hasBonus && game.bonus) {
+        const bHot = parseNumberList(els.bonusHotInput.value, game.bonus.min, game.bonus.max);
+        const bHotSet = new Set(bHot);
+        const bCold = parseNumberList(els.bonusColdInput.value, game.bonus.min, game.bonus.max).filter((n) => !bHotSet.has(n));
+        entry.bonusHot = bHot;
+        entry.bonusCold = bCold;
+      }
+
+      const updated = { ...state.customHotCold, [state.gameId]: entry };
+      saveCustomHotCold(updated);
+      els.hotColdModal.classList.add('hidden');
+      applyRefinementAndRegenerate('Sıcak/soğuk listesi kaydedildi ve kolonlar yenilendi');
+    });
+
+    els.btnReshuffle.addEventListener('click', reshuffleColumnsOnly);
+    els.btnCopyAll.addEventListener('click', () => {
+      if (state.lastResult) copyText(buildExportText(state.lastResult), 'Tüm özet ve kolonlar kopyalandı');
+    });
+    els.btnDownloadTxt.addEventListener('click', downloadTxt);
+    els.btnSaveHistory.addEventListener('click', saveCurrentToHistory);
+
+    // Modals
+    els.btnAlgorithmsModal.addEventListener('click', openAlgorithmsModal);
+    els.btnSelectAllAlgs.addEventListener('click', () => {
+      els.algorithmsListBody.querySelectorAll('.alg-toggle').forEach((cb) => { cb.checked = true; });
+    });
+    els.btnApplyAlgs.addEventListener('click', () => {
+      const checked = Array.from(els.algorithmsListBody.querySelectorAll('.alg-toggle:checked')).map((cb) => cb.value);
+      if (checked.length === 0) {
+        showToast('En az 1 algoritma seçili olmalıdır');
+        return;
+      }
+      state.enabledAlgorithmIds = checked;
+      els.activeAlgCount.textContent = String(checked.length);
+      els.algorithmsModal.classList.add('hidden');
+      runAndRender();
+      showToast(`${checked.length} algoritma ile yeniden hesaplandı`);
+    });
+
+    els.btnHistoryDrawer.addEventListener('click', () => {
+      renderHistoryModal();
+      els.historyModal.classList.remove('hidden');
+    });
+
+    els.btnClearHistory.addEventListener('click', () => {
+      saveHistoryList([]);
+      renderHistoryModal();
+      showToast('Geçmiş temizlendi');
+    });
+
+    // Modal close buttons & backdrop click
+    document.querySelectorAll('[data-close-modal]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        $(btn.getAttribute('data-close-modal')).classList.add('hidden');
+      });
+    });
+
+    [els.inspectorModal, els.algorithmsModal, els.historyModal, els.hotColdModal].forEach((backdrop) => {
+      backdrop.addEventListener('click', (e) => {
+        if (e.target === backdrop) backdrop.classList.add('hidden');
+      });
+    });
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        els.inspectorModal.classList.add('hidden');
+        els.algorithmsModal.classList.add('hidden');
+        els.historyModal.classList.add('hidden');
+        els.hotColdModal.classList.add('hidden');
+      }
+    });
+  }
+
+  function boot() {
+    initElements();
+    state.customHotCold = loadCustomHotCold();
+    renderGameCards();
+    els.drawDate.value = state.drawDate;
+    els.drawTime.value = state.drawTime;
+    els.activeAlgCount.textContent = String(state.enabledAlgorithmIds.length);
+    els.historyCount.textContent = String(loadHistory().length);
+    syncAutoPhraseA();
+    bindEvents();
+    runAndRender();
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', boot);
+  } else {
+    boot();
+  }
+})(window);
