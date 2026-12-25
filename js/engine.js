@@ -503,6 +503,8 @@
   /**
    * Iteratively runs Stage B's 3x "zırt bırt yandan gırt" elimination algorithms round by round
    * on `startingPool` until EXACTLY `targetCount` numbers survive.
+   * Optional `penaltyMap` (Map<num, number>) nudges Stage B to eliminate previously-used numbers first
+   * when running "Farklılaştırarak İndirge" (diverse reduction).
    * Guaranteed finite termination & never overshoots below `targetCount`.
    */
   function reduceRangeToTarget(params) {
@@ -514,7 +516,8 @@
       phraseB,
       enabledAlgorithmIds,
       salt = '',
-      runSeed = 1
+      runSeed = 1,
+      penaltyMap = null
     } = params;
 
     let survivors = Array.from(new Set(startingPool)).sort((a, b) => a - b);
@@ -571,17 +574,23 @@
         candidates = survivors.slice().sort((a, b) => {
           const hA = stageBScoreHash(phraseB, roundIdx, a, runSeed + '|' + salt);
           const hB = stageBScoreHash(phraseB, roundIdx, b, runSeed + '|' + salt);
-          const rankA = (roundPoolB.scores.get(a) ? 2 : 0) + (hA % 24);
-          const rankB = (roundPoolB.scores.get(b) ? 2 : 0) + (hB % 24);
+          const penA = penaltyMap ? (penaltyMap.get(a) || 0) * 18 : 0;
+          const penB = penaltyMap ? (penaltyMap.get(b) || 0) * 18 : 0;
+          const rankA = (roundPoolB.scores.get(a) ? 2 : 0) + (hA % 24) + penA;
+          const rankB = (roundPoolB.scores.get(b) ? 2 : 0) + (hB % 24) + penB;
           if (rankB !== rankA) return rankB - rankA;
           return hB - hA;
         });
       } else if (directHits.length > 0) {
-        candidates = directHits.slice().sort((a, b) => {
+        // When diversifying with penaltyMap, consider all survivors so previously-used numbers get eliminated first
+        const rankPool = penaltyMap ? survivors.slice() : directHits.slice();
+        candidates = rankPool.sort((a, b) => {
           const hA = stageBScoreHash(phraseB, roundIdx, a, runSeed + '|' + salt);
           const hB = stageBScoreHash(phraseB, roundIdx, b, runSeed + '|' + salt);
-          const rankA = (roundPoolB.scores.get(a) || 0) * 2 + (hA % 5);
-          const rankB = (roundPoolB.scores.get(b) || 0) * 2 + (hB % 5);
+          const penA = penaltyMap ? (penaltyMap.get(a) || 0) * 16 : 0;
+          const penB = penaltyMap ? (penaltyMap.get(b) || 0) * 16 : 0;
+          const rankA = (roundPoolB.scores.get(a) || 0) * 2 + (hA % 5) + penA;
+          const rankB = (roundPoolB.scores.get(b) || 0) * 2 + (hB % 5) + penB;
           if (rankB !== rankA) return rankB - rankA;
           return hB - hA;
         });
@@ -589,8 +598,11 @@
         // Fallback: score surviving numbers directly via Stage B's SHA-256 signature so loop always finishes
         usedFallback = true;
         candidates = survivors.slice().sort((a, b) => {
-          return stageBScoreHash(phraseB, roundIdx, b, runSeed + '|' + salt) -
-                 stageBScoreHash(phraseB, roundIdx, a, runSeed + '|' + salt);
+          const penA = penaltyMap ? (penaltyMap.get(a) || 0) * 10000 : 0;
+          const penB = penaltyMap ? (penaltyMap.get(b) || 0) * 10000 : 0;
+          const scoreA = penA + stageBScoreHash(phraseB, roundIdx, a, runSeed + '|' + salt);
+          const scoreB = penB + stageBScoreHash(phraseB, roundIdx, b, runSeed + '|' + salt);
+          return scoreB - scoreA;
         });
       }
 
@@ -943,6 +955,364 @@
   }
 
   /**
+   * Computes average pairwise number overlap across an array of columns (for diversity reporting).
+   */
+  function computeAverageOverlap(columns) {
+    if (!columns || columns.length < 2) return 0;
+    let totalOverlap = 0;
+    let pairs = 0;
+    for (let i = 0; i < columns.length; i++) {
+      const setA = new Set(columns[i].numbers);
+      for (let j = i + 1; j < columns.length; j++) {
+        let shared = 0;
+        columns[j].numbers.forEach((n) => {
+          if (setA.has(n)) shared++;
+        });
+        totalOverlap += shared;
+        pairs++;
+      }
+    }
+    return pairs > 0 ? Number((totalOverlap / pairs).toFixed(2)) : 0;
+  }
+
+  /**
+   * "Farklılaştırarak İndirge" (Diverse 1..10 column reduction via Stage B's "zırt bırt yandan gırt").
+   * Unlike `reduceToColumns` (which narrows to a tight overlapping core first), this runs
+   * Stage B elimination for EACH column on the least-used / untouched numbers of the active pool,
+   * achieving 0 overlap while enough untouched numbers remain, and minimum overlap thereafter.
+   */
+  function reduceToDiverseColumns(evaluation, game, options) {
+    const {
+      targetColumns = 3,
+      includeSuperStar = false,
+      refinement = { mode: 'normal', includeCold: false },
+      hotCold = null,
+      runSeed = 1
+    } = options;
+
+    const desiredCols = Math.max(1, Math.min(10, parseInt(targetColumns, 10) || 1));
+    const main = evaluation.main;
+    const bonusEval = evaluation.bonus;
+    const phraseB = (evaluation.config && evaluation.config.phraseB) || main.poolB.phrase;
+    const enabledAlgorithmIds = evaluation.config ? evaluation.config.enabledAlgorithmIds : null;
+    const hc = hotCold || (global.ZirtBirt.DEFAULT_HOT_COLD && global.ZirtBirt.DEFAULT_HOT_COLD[game.id]) || { hot: [], cold: [] };
+
+    const mainRef = applyRefinementToRange(main, hc.hot || [], hc.cold || [], refinement);
+    let bonusRef = null;
+    if (game.hasBonus && bonusEval) {
+      bonusRef = applyRefinementToRange(bonusEval, hc.bonusHot || [], hc.bonusCold || [], refinement);
+    }
+
+    // Special case: Milli Piyango Bileti (1..10 diverse 7-digit tickets via per-position usage penalties)
+    if (game.type === 'ticket') {
+      if (mainRef.workingPool.length === 0) {
+        return {
+          columns: [],
+          mainRef,
+          bonusRef,
+          reduction: null,
+          verifiedZeroB: true,
+          violations: 0,
+          warning: 'Aktif sonuç havuzunda hiç rakam kalmadığı için farklılaştırarak indirgeme yapılamadı.'
+        };
+      }
+
+      const columns = [];
+      const seenTickets = new Set();
+      const posUsage = Array.from({ length: game.pick }, () => new Map());
+      const globalDigitUsage = new Map();
+      const perTicketSummaries = [];
+      let attempt = 0;
+      const maxAttempts = desiredCols * 15;
+
+      while (columns.length < desiredCols && attempt < maxAttempts) {
+        attempt++;
+        const ticketDigits = [];
+        const internalUsage = new Map();
+        let totalRounds = 0;
+
+        for (let pos = 0; pos < game.pick; pos++) {
+          const combinedPenalty = new Map();
+          mainRef.workingPool.forEach((d) => {
+            const pCount = (posUsage[pos].get(d) || 0) * 3 + (globalDigitUsage.get(d) || 0) + (internalUsage.get(d) || 0) * 2;
+            if (pCount > 0) combinedPenalty.set(d, pCount);
+          });
+
+          const posRes = reduceRangeToTarget({
+            startingPool: mainRef.workingPool,
+            targetCount: 1,
+            min: game.min,
+            max: game.max,
+            phraseB,
+            enabledAlgorithmIds,
+            salt: `${game.id}|DIV_T${attempt}|P${pos + 1}`,
+            runSeed,
+            penaltyMap: combinedPenalty
+          });
+          totalRounds += posRes.rounds.length;
+          const winDigit = posRes.survivors[0];
+          ticketDigits.push(winDigit);
+          internalUsage.set(winDigit, (internalUsage.get(winDigit) || 0) + 1);
+        }
+
+        const key = ticketDigits.join('');
+        if (!seenTickets.has(key)) {
+          seenTickets.add(key);
+          ticketDigits.forEach((d, pos) => {
+            posUsage[pos].set(d, (posUsage[pos].get(d) || 0) + 1);
+            globalDigitUsage.set(d, (globalDigitUsage.get(d) || 0) + 1);
+          });
+          const idx = columns.length + 1;
+          columns.push({
+            index: idx,
+            numbers: ticketDigits,
+            ticketString: key,
+            bonus: null,
+            isReducedSingle: desiredCols === 1,
+            isReduced: true,
+            isDiverse: true
+          });
+          perTicketSummaries.push({
+            round: idx,
+            label: `Bilet #${idx} (${totalRounds} B turu)`,
+            eliminated: [],
+            remainingCount: game.pick,
+            winner: key,
+            diverseLine: `Bilet: ${key}`
+          });
+        }
+      }
+
+      const forbiddenB = new Set(main.poolB.numbers);
+      let violations = 0;
+      columns.forEach((c) => {
+        c.numbers.forEach((d) => {
+          if (forbiddenB.has(d)) violations++;
+        });
+      });
+
+      const uniqueDigitsUsed = Array.from(globalDigitUsage.keys()).sort((a, b) => a - b);
+
+      return {
+        columns,
+        mainRef,
+        bonusRef,
+        reduction: {
+          isTicket: true,
+          isDiverse: true,
+          targetColumns: desiredCols,
+          producedColumns: columns.length,
+          runSeed,
+          initialCount: mainRef.workingPool.length,
+          targetCount: game.pick,
+          corePoolSize: uniqueDigitsUsed.length,
+          survivors: uniqueDigitsUsed,
+          uniqueNumbersUsed: uniqueDigitsUsed.length,
+          avgOverlap: 0,
+          rounds: perTicketSummaries,
+          eliminatedRoundMap: new Map(),
+          eliminatedAll: [],
+          bonusReduction: null
+        },
+        verifiedZeroB: violations === 0,
+        violations,
+        warning: columns.length < desiredCols
+          ? `Aktif rakam havuzuyla en fazla ${columns.length} farklı bilet indirgenebildi.`
+          : null
+      };
+    }
+
+    // Pool games: Süper Loto (6), Çılgın Sayısal (6), Şans Topu (5 + 1), On Numara (10)
+    const activePool = mainRef.workingPool;
+    if (activePool.length < game.pick) {
+      return {
+        columns: [],
+        mainRef,
+        bonusRef,
+        reduction: null,
+        verifiedZeroB: true,
+        violations: 0,
+        warning: `Farklılaştırarak indirgemek için aktif havuzda en az ${game.pick} sayı olmalı (şu an ${activePool.length} sayı var).`
+      };
+    }
+
+    if (game.hasBonus && bonusEval && bonusRef && bonusRef.workingPool.length < game.bonus.pick) {
+      return {
+        columns: [],
+        mainRef,
+        bonusRef,
+        reduction: null,
+        verifiedZeroB: true,
+        violations: 0,
+        warning: `${game.bonus.label} havuzunda indirgeme için yeterli sayı yok.`
+      };
+    }
+
+    const usageMap = new Map();
+    const bonusUsageMap = new Map();
+    const columns = [];
+    const seenKeys = new Set();
+    const perColumnLogs = [];
+    let attempt = 0;
+    const maxAttempts = desiredCols * 14;
+
+    while (columns.length < desiredCols && attempt < maxAttempts) {
+      attempt++;
+
+      // Build this column's candidate pool prioritizing untouched (usage=0) numbers first,
+      // then least-used tiers, so disjoint columns emerge naturally whenever pool size permits.
+      let minUsage = Infinity;
+      activePool.forEach((n) => {
+        const u = usageMap.get(n) || 0;
+        if (u < minUsage) minUsage = u;
+      });
+
+      let tierPool = [];
+      let currentTier = minUsage;
+      while (tierPool.length < game.pick && currentTier <= desiredCols + 2) {
+        activePool.forEach((n) => {
+          if ((usageMap.get(n) || 0) === currentTier) {
+            tierPool.push(n);
+          }
+        });
+        currentTier++;
+      }
+
+      // If untouched pool is just barely `pick` on a late attempt and caused a duplicate, widen by 1 tier
+      if (attempt > columns.length + 1 && tierPool.length < activePool.length) {
+        tierPool = activePool.slice();
+      }
+
+      const colRed = reduceRangeToTarget({
+        startingPool: tierPool,
+        targetCount: game.pick,
+        min: game.min,
+        max: game.max,
+        phraseB,
+        enabledAlgorithmIds,
+        salt: `${game.id}|DIVERSE_C${attempt}|N${desiredCols}`,
+        runSeed: runSeed * 97 + attempt,
+        penaltyMap: usageMap
+      });
+
+      let bonusVal = null;
+      if (game.hasBonus && bonusEval && bonusRef) {
+        const bPool = bonusRef.workingPool;
+        let bMinU = Infinity;
+        bPool.forEach((n) => {
+          const u = bonusUsageMap.get(n) || 0;
+          if (u < bMinU) bMinU = u;
+        });
+        const bTier = bPool.filter((n) => (bonusUsageMap.get(n) || 0) === bMinU);
+        const bRed = reduceRangeToTarget({
+          startingPool: bTier.length >= game.bonus.pick ? bTier : bPool,
+          targetCount: game.bonus.pick,
+          min: game.bonus.min,
+          max: game.bonus.max,
+          phraseB,
+          enabledAlgorithmIds,
+          salt: `${game.id}|DIVERSE_B${attempt}|N${desiredCols}`,
+          runSeed: runSeed * 97 + attempt,
+          penaltyMap: bonusUsageMap
+        });
+        bonusVal = bRed.survivors[0];
+      } else if (game.optionalSuperStar && includeSuperStar) {
+        const sRed = reduceRangeToTarget({
+          startingPool: activePool,
+          targetCount: 1,
+          min: game.min,
+          max: game.max,
+          phraseB,
+          enabledAlgorithmIds,
+          salt: `${game.id}|DIVERSE_SS${attempt}|N${desiredCols}`,
+          runSeed: runSeed * 97 + attempt,
+          penaltyMap: bonusUsageMap
+        });
+        bonusVal = sRed.survivors[0];
+      }
+
+      const key = colRed.survivors.join('-') + (bonusVal !== null ? '+' + bonusVal : '');
+      if (!seenKeys.has(key)) {
+        seenKeys.add(key);
+        colRed.survivors.forEach((n) => {
+          usageMap.set(n, (usageMap.get(n) || 0) + 1);
+        });
+        if (bonusVal !== null) {
+          bonusUsageMap.set(bonusVal, (bonusUsageMap.get(bonusVal) || 0) + 1);
+        }
+
+        const idx = columns.length + 1;
+        columns.push({
+          index: idx,
+          numbers: colRed.survivors.slice(),
+          bonus: bonusVal,
+          isReducedSingle: desiredCols === 1,
+          isReduced: true,
+          isDiverse: true
+        });
+
+        perColumnLogs.push({
+          round: idx,
+          label: `Kolon #${idx} (${tierPool.length} → ${game.pick}, ${colRed.rounds.length} tur)`,
+          eliminated: colRed.eliminatedAll,
+          remainingCount: game.pick,
+          survivors: colRed.survivors.slice(),
+          bonusVal
+        });
+      }
+    }
+
+    // Strict B-pool zero-violation verification
+    const forbiddenMain = new Set(main.poolB.numbers);
+    const forbiddenBonus = bonusEval ? new Set(bonusEval.poolB.numbers) : new Set();
+    let violations = 0;
+    columns.forEach((col) => {
+      col.numbers.forEach((n) => {
+        if (forbiddenMain.has(n)) violations++;
+      });
+      if (col.bonus !== null) {
+        if (game.hasBonus && forbiddenBonus.has(col.bonus)) violations++;
+        if (game.optionalSuperStar && includeSuperStar && forbiddenMain.has(col.bonus)) violations++;
+      }
+    });
+
+    const uniqueUsed = Array.from(usageMap.keys()).sort((a, b) => a - b);
+    const unusedInActive = activePool.filter((n) => !usageMap.has(n));
+    const eliminatedRoundMap = new Map();
+    unusedInActive.forEach((n) => eliminatedRoundMap.set(n, 'D'));
+
+    const avgOverlap = computeAverageOverlap(columns);
+
+    return {
+      columns,
+      mainRef,
+      bonusRef,
+      reduction: {
+        isTicket: false,
+        isDiverse: true,
+        targetColumns: desiredCols,
+        producedColumns: columns.length,
+        runSeed,
+        initialCount: activePool.length,
+        targetCount: uniqueUsed.length,
+        corePoolSize: uniqueUsed.length,
+        survivors: uniqueUsed,
+        uniqueNumbersUsed: uniqueUsed.length,
+        avgOverlap,
+        rounds: perColumnLogs,
+        eliminatedAll: unusedInActive,
+        eliminatedRoundMap,
+        bonusReduction: null
+      },
+      verifiedZeroB: violations === 0,
+      violations,
+      warning: columns.length < desiredCols
+        ? `Aktif havuzdaki ${activePool.length} sayı ile en fazla ${columns.length} farklı benzersiz kolon indirgenebildi.`
+        : null
+    };
+  }
+
+  /**
    * Backward-compatible alias for single-column reduction.
    */
   function reduceToSingleColumn(evaluation, game, options) {
@@ -954,6 +1324,7 @@
   global.ZirtBirt.applyRefinementToRange = applyRefinementToRange;
   global.ZirtBirt.reduceRangeToTarget = reduceRangeToTarget;
   global.ZirtBirt.reduceToColumns = reduceToColumns;
+  global.ZirtBirt.reduceToDiverseColumns = reduceToDiverseColumns;
   global.ZirtBirt.reduceToSingleColumn = reduceToSingleColumn;
   global.ZirtBirt.runPipeline = runPipeline;
   global.ZirtBirt.generateColumns = generateColumns;
