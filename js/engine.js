@@ -623,17 +623,24 @@
   }
 
   /**
-   * Reduces the active result pool to ONE SINGLE COLUMN (or ONE 7-digit Milli Piyango ticket)
-   * strictly by repeatedly running Stage B's elimination algorithms.
+   * Reduces the active result pool to `targetColumns` (1..10) unique columns (or tickets)
+   * strictly by repeatedly running Stage B's "zırt bırt yandan gırt" elimination algorithms.
+   *
+   * - targetColumns === 1: reduces active pool all the way down to exact `game.pick` numbers (1 column).
+   * - targetColumns 2..10: first narrows the active pool via Stage B rounds to a tight core pool
+   *   (`pick + ceil(targetColumns / 2)`), then runs per-column Stage B elimination cascades on that core
+   *   to produce `targetColumns` unique columns.
    */
-  function reduceToSingleColumn(evaluation, game, options) {
+  function reduceToColumns(evaluation, game, options) {
     const {
+      targetColumns = 1,
       includeSuperStar = false,
       refinement = { mode: 'normal', includeCold: false },
       hotCold = null,
       runSeed = 1
     } = options;
 
+    const desiredCols = Math.max(1, Math.min(10, parseInt(targetColumns, 10) || 1));
     const main = evaluation.main;
     const bonusEval = evaluation.bonus;
     const phraseB = (evaluation.config && evaluation.config.phraseB) || main.poolB.phrase;
@@ -646,7 +653,7 @@
       bonusRef = applyRefinementToRange(bonusEval, hc.bonusHot || [], hc.bonusCold || [], refinement);
     }
 
-    // Special case: Milli Piyango Bileti (7 positions, each reduced from allowed digits -> 1 winning digit)
+    // Special case: Milli Piyango Bileti (1..10 unique 7-digit tickets via per-position Stage B elimination)
     if (game.type === 'ticket') {
       if (mainRef.workingPool.length === 0) {
         return {
@@ -656,65 +663,94 @@
           reduction: null,
           verifiedZeroB: true,
           violations: 0,
-          warning: 'Aktif sonuç havuzunda hiç rakam kalmadığı için tek bilete indirgenemedi.'
+          warning: 'Aktif sonuç havuzunda hiç rakam kalmadığı için indirgeme yapılamadı.'
         };
       }
 
-      const ticketDigits = [];
-      const positionRounds = [];
-      for (let pos = 1; pos <= game.pick; pos++) {
-        const posRes = reduceRangeToTarget({
-          startingPool: mainRef.workingPool,
-          targetCount: 1,
-          min: game.min,
-          max: game.max,
-          phraseB,
-          enabledAlgorithmIds,
-          salt: `${game.id}|POS${pos}`,
-          runSeed
-        });
-        const winner = posRes.survivors[0];
-        ticketDigits.push(winner);
-        positionRounds.push({
-          round: pos,
-          label: `${pos}. Basamak (${posRes.rounds.length} tur)`,
-          eliminated: posRes.eliminatedAll,
-          remainingCount: 1,
-          winner
-        });
+      const columns = [];
+      const seenTickets = new Set();
+      const firstTicketRounds = [];
+      let attempt = 0;
+      const maxAttempts = desiredCols * 12;
+
+      while (columns.length < desiredCols && attempt < maxAttempts) {
+        attempt++;
+        const ticketDigits = [];
+        const posRounds = [];
+        for (let pos = 1; pos <= game.pick; pos++) {
+          const posRes = reduceRangeToTarget({
+            startingPool: mainRef.workingPool,
+            targetCount: 1,
+            min: game.min,
+            max: game.max,
+            phraseB,
+            enabledAlgorithmIds,
+            salt: `${game.id}|COL${attempt}|POS${pos}`,
+            runSeed
+          });
+          const winner = posRes.survivors[0];
+          ticketDigits.push(winner);
+          posRounds.push({
+            round: pos,
+            label: `${pos}. Basamak (${posRes.rounds.length} tur)`,
+            eliminated: posRes.eliminatedAll,
+            remainingCount: 1,
+            winner
+          });
+        }
+
+        const key = ticketDigits.join('');
+        if (!seenTickets.has(key)) {
+          seenTickets.add(key);
+          if (columns.length === 0) {
+            posRounds.forEach((pr) => firstTicketRounds.push(pr));
+          }
+          columns.push({
+            index: columns.length + 1,
+            numbers: ticketDigits,
+            ticketString: key,
+            bonus: null,
+            isReducedSingle: desiredCols === 1,
+            isReduced: true
+          });
+        }
       }
 
       const forbiddenB = new Set(main.poolB.numbers);
-      const violations = ticketDigits.filter((d) => forbiddenB.has(d)).length;
+      let violations = 0;
+      columns.forEach((c) => {
+        c.numbers.forEach((d) => {
+          if (forbiddenB.has(d)) violations++;
+        });
+      });
 
       return {
-        columns: [{
-          index: 1,
-          numbers: ticketDigits,
-          ticketString: ticketDigits.join(''),
-          bonus: null,
-          isReducedSingle: true
-        }],
+        columns,
         mainRef,
         bonusRef,
         reduction: {
           isTicket: true,
+          targetColumns: desiredCols,
+          producedColumns: columns.length,
           runSeed,
           initialCount: mainRef.workingPool.length,
           targetCount: game.pick,
-          survivors: Array.from(new Set(ticketDigits)).sort((a, b) => a - b),
-          rounds: positionRounds,
+          corePoolSize: mainRef.workingPool.length,
+          survivors: Array.from(new Set(columns.flatMap((c) => c.numbers))).sort((a, b) => a - b),
+          rounds: firstTicketRounds,
           eliminatedRoundMap: new Map(),
           eliminatedAll: [],
           bonusReduction: null
         },
         verifiedZeroB: violations === 0,
         violations,
-        warning: null
+        warning: columns.length < desiredCols
+          ? `Aktif rakam havuzuyla en fazla ${columns.length} farklı bilet indirgenebildi.`
+          : null
       };
     }
 
-    // Standard pool games: Süper Loto (6), Çılgın Sayısal (6), Şans Topu (5 + 1), On Numara (10)
+    // Pool games: Süper Loto (6), Çılgın Sayısal (6), Şans Topu (5 + 1), On Numara (10)
     if (mainRef.workingPool.length < game.pick) {
       return {
         columns: [],
@@ -723,105 +759,201 @@
         reduction: null,
         verifiedZeroB: true,
         violations: 0,
-        warning: `Tek kolona indirgemek için aktif havuzda en az ${game.pick} sayı olmalı (şu an ${mainRef.workingPool.length} sayı var).`
+        warning: `${desiredCols} kolona indirgemek için aktif havuzda en az ${game.pick} sayı olmalı (şu an ${mainRef.workingPool.length} sayı var).`
       };
     }
 
-    const mainRed = reduceRangeToTarget({
+    if (game.hasBonus && bonusEval && bonusRef && bonusRef.workingPool.length < game.bonus.pick) {
+      return {
+        columns: [],
+        mainRef,
+        bonusRef,
+        reduction: null,
+        verifiedZeroB: true,
+        violations: 0,
+        warning: `${game.bonus.label} havuzunda indirgeme için yeterli sayı yok.`
+      };
+    }
+
+    // Stage 1: Narrow active pool to core pool size via Stage B iterative rounds
+    // desiredCols === 1 -> coreTarget = game.pick (exact 1 column)
+    // desiredCols 2..10 -> coreTarget = min(workingPool.length, game.pick + ceil(desiredCols / 2))
+    const extraCore = desiredCols === 1 ? 0 : Math.ceil(desiredCols / 2);
+    const coreTarget = Math.min(mainRef.workingPool.length, game.pick + extraCore);
+
+    const coreRed = reduceRangeToTarget({
       startingPool: mainRef.workingPool,
-      targetCount: game.pick,
+      targetCount: coreTarget,
       min: game.min,
       max: game.max,
       phraseB,
       enabledAlgorithmIds,
-      salt: `${game.id}|MAIN`,
+      salt: `${game.id}|CORE|N${desiredCols}`,
       runSeed
     });
 
-    let bonusVal = null;
-    let bonusReduction = null;
+    const coreSurvivors = coreRed.survivors;
 
+    // Bonus core narrowing (for Şans Topu +1)
+    let bonusCoreRed = null;
     if (game.hasBonus && bonusEval && bonusRef) {
-      if (bonusRef.workingPool.length < game.bonus.pick) {
-        return {
-          columns: [],
-          mainRef,
-          bonusRef,
-          reduction: null,
-          verifiedZeroB: true,
-          violations: 0,
-          warning: `${game.bonus.label} havuzunda indirgeme için yeterli sayı yok.`
-        };
-      }
-      bonusReduction = reduceRangeToTarget({
+      const bonusTarget = desiredCols === 1
+        ? game.bonus.pick
+        : Math.min(bonusRef.workingPool.length, Math.max(2, Math.min(5, Math.ceil(desiredCols / 2) + 1)));
+      bonusCoreRed = reduceRangeToTarget({
         startingPool: bonusRef.workingPool,
-        targetCount: game.bonus.pick,
+        targetCount: bonusTarget,
         min: game.bonus.min,
         max: game.bonus.max,
         phraseB,
         enabledAlgorithmIds,
-        salt: `${game.id}|BONUS`,
+        salt: `${game.id}|BONUS_CORE|N${desiredCols}`,
         runSeed
       });
-      bonusVal = bonusReduction.survivors[0];
-    } else if (game.optionalSuperStar && includeSuperStar) {
-      // Reduce active pool down to 1 SüperStar number via Stage B elimination
-      const starRed = reduceRangeToTarget({
-        startingPool: mainRef.workingPool,
-        targetCount: 1,
-        min: game.min,
-        max: game.max,
-        phraseB,
-        enabledAlgorithmIds,
-        salt: `${game.id}|SUPERSTAR`,
-        runSeed
-      });
-      bonusReduction = starRed;
-      bonusVal = starRed.survivors[0];
     }
 
-    // Strict B-pool zero-violation check
+    // Stage 2: Produce `desiredCols` unique columns from the narrowed core strictly via Stage B elimination
+    const columns = [];
+    const seenKeys = new Set();
+    let singleBonusRed = null;
+
+    if (desiredCols === 1) {
+      let bonusVal = null;
+      if (game.hasBonus && bonusCoreRed) {
+        bonusVal = bonusCoreRed.survivors[0];
+        singleBonusRed = bonusCoreRed;
+      } else if (game.optionalSuperStar && includeSuperStar) {
+        const starRed = reduceRangeToTarget({
+          startingPool: mainRef.workingPool,
+          targetCount: 1,
+          min: game.min,
+          max: game.max,
+          phraseB,
+          enabledAlgorithmIds,
+          salt: `${game.id}|SUPERSTAR`,
+          runSeed
+        });
+        singleBonusRed = starRed;
+        bonusVal = starRed.survivors[0];
+      }
+
+      columns.push({
+        index: 1,
+        numbers: coreSurvivors.slice(),
+        bonus: bonusVal,
+        isReducedSingle: true,
+        isReduced: true
+      });
+    } else {
+      let attempt = 0;
+      const maxAttempts = desiredCols * 18;
+      while (columns.length < desiredCols && attempt < maxAttempts) {
+        attempt++;
+        const colRed = reduceRangeToTarget({
+          startingPool: coreSurvivors,
+          targetCount: game.pick,
+          min: game.min,
+          max: game.max,
+          phraseB,
+          enabledAlgorithmIds,
+          salt: `${game.id}|SUBCOL${attempt}|N${desiredCols}`,
+          runSeed: runSeed * 100 + attempt
+        });
+
+        let bonusVal = null;
+        if (game.hasBonus && bonusCoreRed) {
+          const bRed = reduceRangeToTarget({
+            startingPool: bonusCoreRed.survivors,
+            targetCount: game.bonus.pick,
+            min: game.bonus.min,
+            max: game.bonus.max,
+            phraseB,
+            enabledAlgorithmIds,
+            salt: `${game.id}|SUBBONUS${attempt}|N${desiredCols}`,
+            runSeed: runSeed * 100 + attempt
+          });
+          bonusVal = bRed.survivors[0];
+        } else if (game.optionalSuperStar && includeSuperStar) {
+          const sRed = reduceRangeToTarget({
+            startingPool: coreSurvivors,
+            targetCount: 1,
+            min: game.min,
+            max: game.max,
+            phraseB,
+            enabledAlgorithmIds,
+            salt: `${game.id}|SUBSTAR${attempt}|N${desiredCols}`,
+            runSeed: runSeed * 100 + attempt
+          });
+          bonusVal = sRed.survivors[0];
+        }
+
+        const key = colRed.survivors.join('-') + (bonusVal !== null ? '+' + bonusVal : '');
+        if (!seenKeys.has(key)) {
+          seenKeys.add(key);
+          columns.push({
+            index: columns.length + 1,
+            numbers: colRed.survivors.slice(),
+            bonus: bonusVal,
+            isReducedSingle: false,
+            isReduced: true
+          });
+        }
+      }
+      singleBonusRed = bonusCoreRed;
+    }
+
+    // Strict B-pool zero-violation check across all reduced columns
     const forbiddenMain = new Set(main.poolB.numbers);
     const forbiddenBonus = bonusEval ? new Set(bonusEval.poolB.numbers) : new Set();
     let violations = 0;
-    mainRed.survivors.forEach((n) => {
-      if (forbiddenMain.has(n)) violations++;
+    columns.forEach((col) => {
+      col.numbers.forEach((n) => {
+        if (forbiddenMain.has(n)) violations++;
+      });
+      if (col.bonus !== null) {
+        if (game.hasBonus && forbiddenBonus.has(col.bonus)) violations++;
+        if (game.optionalSuperStar && includeSuperStar && forbiddenMain.has(col.bonus)) violations++;
+      }
     });
-    if (bonusVal !== null) {
-      if (game.hasBonus && forbiddenBonus.has(bonusVal)) violations++;
-      if (game.optionalSuperStar && includeSuperStar && forbiddenMain.has(bonusVal)) violations++;
-    }
 
     return {
-      columns: [{
-        index: 1,
-        numbers: mainRed.survivors.slice(),
-        bonus: bonusVal,
-        isReducedSingle: true
-      }],
+      columns,
       mainRef,
       bonusRef,
       reduction: {
         isTicket: false,
+        targetColumns: desiredCols,
+        producedColumns: columns.length,
         runSeed,
-        initialCount: mainRed.initialCount,
-        targetCount: mainRed.targetCount,
-        survivors: mainRed.survivors,
-        rounds: mainRed.rounds,
-        eliminatedAll: mainRed.eliminatedAll,
-        eliminatedRoundMap: mainRed.eliminatedRoundMap,
-        bonusReduction
+        initialCount: coreRed.initialCount,
+        targetCount: coreRed.targetCount,
+        corePoolSize: coreSurvivors.length,
+        survivors: coreSurvivors,
+        rounds: coreRed.rounds,
+        eliminatedAll: coreRed.eliminatedAll,
+        eliminatedRoundMap: coreRed.eliminatedRoundMap,
+        bonusReduction: singleBonusRed
       },
       verifiedZeroB: violations === 0,
       violations,
-      warning: null
+      warning: columns.length < desiredCols
+        ? `Çekirdek havuzdaki ${coreSurvivors.length} sayı ile en fazla ${columns.length} farklı benzersiz kolon indirgenebildi.`
+        : null
     };
+  }
+
+  /**
+   * Backward-compatible alias for single-column reduction.
+   */
+  function reduceToSingleColumn(evaluation, game, options) {
+    return reduceToColumns(evaluation, game, Object.assign({}, options, { targetColumns: 1 }));
   }
 
   global.ZirtBirt = global.ZirtBirt || {};
   global.ZirtBirt.ELIMINATION_PRESETS = ELIMINATION_PRESETS;
   global.ZirtBirt.applyRefinementToRange = applyRefinementToRange;
   global.ZirtBirt.reduceRangeToTarget = reduceRangeToTarget;
+  global.ZirtBirt.reduceToColumns = reduceToColumns;
   global.ZirtBirt.reduceToSingleColumn = reduceToSingleColumn;
   global.ZirtBirt.runPipeline = runPipeline;
   global.ZirtBirt.generateColumns = generateColumns;
