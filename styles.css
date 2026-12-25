@@ -896,6 +896,107 @@ textarea {
   box-shadow: 0 6px 18px rgba(168, 85, 247, 0.35);
 }
 
+.btn-reduce {
+  background: rgba(244, 63, 94, 0.16);
+  color: #fecdd3;
+  border-color: rgba(244, 63, 94, 0.5);
+}
+
+.btn-reduce:hover {
+  background: rgba(244, 63, 94, 0.28);
+}
+
+.btn-reduce.active {
+  background: linear-gradient(135deg, #f43f5e 0%, #f59e0b 100%);
+  color: #1c070b;
+  font-weight: 800;
+  border-color: #fda4af;
+  box-shadow: 0 6px 20px rgba(244, 63, 94, 0.38);
+}
+
+.ball-reduced-out {
+  background: rgba(244, 63, 94, 0.1);
+  color: #fb7185;
+  border: 1px dashed rgba(244, 63, 94, 0.45);
+  text-decoration: line-through;
+  opacity: 0.62;
+}
+
+/* Iterative Reduction Log Box */
+.reduction-log-box {
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, rgba(244, 63, 94, 0.09), rgba(245, 158, 11, 0.08));
+  border: 1px solid rgba(244, 63, 94, 0.38);
+  margin-bottom: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.reduction-log-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.reduction-rounds-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 220px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.reduction-round-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: rgba(8, 13, 26, 0.62);
+  border: 1px solid var(--border);
+  font-size: 12px;
+  font-family: var(--font-mono);
+}
+
+.round-tag {
+  color: #fb7185;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.round-nums {
+  color: #cbd5e1;
+  flex: 1;
+  word-break: break-word;
+}
+
+.round-rem {
+  color: #fbbf24;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.column-card.single-hero {
+  grid-column: 1 / -1;
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.14), rgba(244, 63, 94, 0.12), rgba(15, 23, 42, 0.92));
+  border: 1.5px solid rgba(245, 158, 11, 0.65);
+  box-shadow: 0 12px 30px rgba(245, 158, 11, 0.18);
+  padding: 18px 20px;
+}
+
+.column-card.single-hero .ball {
+  min-width: 44px;
+  height: 44px;
+  font-size: 16px;
+}
+
 .ball-hot {
   background: radial-gradient(circle at 30% 25%, #fdba74, #ea580c);
   color: #270e02;
