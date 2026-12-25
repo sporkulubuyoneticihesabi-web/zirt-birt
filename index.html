@@ -273,6 +273,9 @@
           <button id="btnSimplify" class="btn btn-simplify" type="button" title="Sonuç havuzundaki tüm sıcak ve soğuk sayıları çıkartır, kalanlardan kolon üretir">
             ✂️ Sadeleştir <span class="btn-sub">(Sıcak &amp; Soğuk Çıkar)</span>
           </button>
+          <button id="btnReduceSingle" class="btn btn-reduce" type="button" title="İkincil havuzdaki 'zırt bırt yandan gırt' eleme algoritmasını sürekli çalıştırarak tek kolon kalana kadar eler">
+            🎯 Tek Kolona İndirge <span id="reduceTargetLabel" class="btn-sub">(6 Sayıya)</span>
+          </button>
           <button id="btnResetRefinement" class="btn btn-ghost btn-sm" type="button" title="Filtreleri kaldırıp saf Final Havuza dön">
             ↺ Normal Havuz
           </button>
@@ -290,6 +293,21 @@
           <div class="subpool-label">+1 Şans Topu Kesişim ve Aktif Havuzu (1–14)</div>
           <div id="poolDBonusBalls" class="balls-wrap"></div>
         </div>
+      </div>
+
+      <!-- Iterative Stage B Reduction Log (visible when Tek Kolona İndirge is active) -->
+      <div id="reductionLogBox" class="reduction-log-box hidden">
+        <div class="reduction-log-head">
+          <div>
+            <strong id="reductionLogTitle">🎯 Tek Kolona İndirgeme — B Algoritması Eleme Günlüğü</strong>
+            <div id="reductionLogSummary" class="muted" style="font-size:12px;"></div>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button id="btnReduceAgain" class="btn btn-sm btn-reduce" type="button">↻ Tekrar İndirge (Yeni Tur Seti)</button>
+            <button id="btnExitReduce" class="btn btn-sm btn-ghost" type="button">Çoklu Kolona Dön</button>
+          </div>
+        </div>
+        <div id="reductionRoundsList" class="reduction-rounds-list"></div>
       </div>
 
       <!-- Warning Banner (if pool too small) -->
