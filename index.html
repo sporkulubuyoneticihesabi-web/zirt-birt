@@ -1,0 +1,415 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ZırtBırt — A·B·C·D Şans Kolon Stüdyosu</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Header -->
+    <header class="top-header">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">ZB</div>
+        <div>
+          <h1>ZırtBırt <span class="brand-sub">Kolon Stüdyosu</span></h1>
+          <p class="brand-desc">A (Odak) · B (Eleme) · C (Odak) · D (Kesişim &amp; Kolon) Motoru</p>
+        </div>
+      </div>
+      <div class="header-actions">
+        <button id="btnAlgorithmsModal" class="btn btn-ghost" type="button">
+          <span class="btn-icon">⚙</span> Algoritmalar (<span id="activeAlgCount">12</span>/12)
+        </button>
+        <button id="btnHistoryDrawer" class="btn btn-ghost" type="button">
+          <span class="btn-icon">◷</span> Geçmiş (<span id="historyCount">0</span>)
+        </button>
+      </div>
+    </header>
+
+    <!-- Control Panel: Game Selection & Draw Inputs -->
+    <section class="panel control-panel" aria-label="Oyun ve Çekiliş Ayarları">
+      <div class="panel-header-row">
+        <div>
+          <h2 class="panel-title">1. Oyun Türü ve Çekiliş Bilgileri</h2>
+          <p class="panel-subtitle">Oyun türünü ve tarihi seçtiğinde A aşamasındaki odak cümlesi otomatik güncellenir.</p>
+        </div>
+        <span id="selectedGameRulePill" class="rule-pill">1–60 arasından 6 sayı</span>
+      </div>
+
+      <!-- 5 Game Cards -->
+      <div id="gameCardsGrid" class="game-cards-grid" role="radiogroup" aria-label="Oyun Türü"></div>
+
+      <!-- Inputs Row -->
+      <div class="inputs-grid">
+        <div class="field">
+          <label for="drawDate">Çekiliş Tarihi</label>
+          <input id="drawDate" type="date" value="2026-12-27" />
+        </div>
+        <div class="field">
+          <label for="drawTime">Çekiliş Saati</label>
+          <input id="drawTime" type="text" value="21.30" placeholder="21.30" maxlength="5" />
+        </div>
+        <div class="field">
+          <label for="columnCount">Üretilecek Kolon / Bilet</label>
+          <input id="columnCount" type="number" min="1" max="30" value="6" />
+        </div>
+        <div class="field">
+          <label for="pickStrategy">Kolon Seçim Stratejisi</label>
+          <select id="pickStrategy">
+            <option value="weighted" selected>Ağırlıklı (Güçlü Öncelik)</option>
+            <option value="balanced">Dengeli (Tek / Çift)</option>
+            <option value="random">Saf Rastgele</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- Conditional Option: SüperStar for Çılgın Sayısal Loto -->
+      <div id="superStarOptionRow" class="extra-option-row hidden">
+        <label class="checkbox-label">
+          <input id="includeSuperStar" type="checkbox" checked />
+          <span><strong>SüperStar (+1)</strong> sayısını da Final Havuzdan üret (1–90)</span>
+        </label>
+      </div>
+
+      <!-- Primary Run Bar -->
+      <div class="run-bar">
+        <div class="live-focus-preview">
+          <span class="preview-tag">A Odak Cümlesi Önizleme</span>
+          <span id="liveFocusPreviewText" class="preview-text"></span>
+        </div>
+        <div style="display:flex; gap:10px; flex-wrap:wrap;">
+          <button id="btnClearTop" class="btn btn-danger-ghost" type="button" title="Tüm havuzları, filtreleri ve üretilen kolonları temizle">
+            🗑 Temizle
+          </button>
+          <button id="btnRunAll" class="btn btn-primary btn-lg" type="button">
+            Havuzları Hesapla ve Kolonları Üret
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Pipeline Stages A, B, C -->
+    <section class="stages-grid" aria-label="A, B ve C Havuz Aşamaları">
+      <!-- STAGE A -->
+      <article class="panel stage-card stage-a">
+        <div class="stage-head">
+          <div class="stage-badge badge-a">A AŞAMASI</div>
+          <div class="stage-meta">
+            <h3>Odaklanma — Birincil Havuz</h3>
+            <span class="stage-hint">Tarih + oyun türünden maksimum aday sayı</span>
+          </div>
+          <div class="stage-stat">
+            <strong id="statACount">0</strong>
+            <span id="statAMax">/ 60</span>
+          </div>
+        </div>
+
+        <div class="phrase-box">
+          <div class="phrase-label-row">
+            <label for="phraseAInput">Odak Cümlesi (Otomatik)</label>
+            <button id="btnResetA" class="btn-link" type="button" title="Tarih ve oyuna göre otomatik oluştur">Otomatiğe Dön</button>
+          </div>
+          <textarea id="phraseAInput" rows="2" spellcheck="false"></textarea>
+          <div id="metaA" class="token-meta"></div>
+        </div>
+
+        <div class="pool-section">
+          <div class="pool-title-row">
+            <span>Birincil Havuz Sayıları</span>
+            <span class="pool-tip">Detay için topa tıkla</span>
+          </div>
+          <div id="poolABalls" class="balls-wrap"></div>
+          <div id="poolABonusWrap" class="bonus-subpool hidden">
+            <div class="subpool-label">+1 Şans Topu Birincil Havuzu (1–14)</div>
+            <div id="poolABonusBalls" class="balls-wrap"></div>
+          </div>
+        </div>
+      </article>
+
+      <!-- STAGE B -->
+      <article class="panel stage-card stage-b">
+        <div class="stage-head">
+          <div class="stage-badge badge-b">B AŞAMASI</div>
+          <div class="stage-meta">
+            <h3>Eleme — İkincil Havuz (Yasaklı)</h3>
+            <span class="stage-hint">Bu havuzdaki sayılar asla kullanılmaz</span>
+          </div>
+          <div class="stage-stat">
+            <strong id="statBCount">0</strong>
+            <span id="statBMax">/ 60</span>
+          </div>
+        </div>
+
+        <div class="phrase-box">
+          <div class="phrase-label-row">
+            <label for="phraseBInput">Eleme Odak Cümlesi</label>
+            <button id="btnResetB" class="btn-link" type="button">Varsayılana Dön</button>
+          </div>
+          <textarea id="phraseBInput" rows="2" spellcheck="false">Zırt bırt yandan gırt, zırt bırt yandan gırt, zırt bırt yandan gırt</textarea>
+          <div class="elim-preset-row">
+            <span class="elim-label">Eleme Yoğunluğu:</span>
+            <div id="elimPresetGroup" class="segmented" role="radiogroup" aria-label="Eleme Yoğunluğu">
+              <button type="button" class="seg-btn" data-preset="narrow">Dar</button>
+              <button type="button" class="seg-btn active" data-preset="standard">Standart</button>
+              <button type="button" class="seg-btn" data-preset="wide">Geniş</button>
+              <button type="button" class="seg-btn" data-preset="raw">Ham</button>
+            </div>
+          </div>
+          <div id="metaB" class="token-meta"></div>
+        </div>
+
+        <div class="pool-section">
+          <div class="pool-title-row">
+            <span>İkincil Havuz (Elenen Sayılar)</span>
+            <span class="pool-tip">Tamamı yasaklı</span>
+          </div>
+          <div id="poolBBalls" class="balls-wrap"></div>
+          <div id="poolBBonusWrap" class="bonus-subpool hidden">
+            <div class="subpool-label">+1 Şans Topu Elenenler (1–14)</div>
+            <div id="poolBBonusBalls" class="balls-wrap"></div>
+          </div>
+        </div>
+      </article>
+
+      <!-- STAGE C -->
+      <article class="panel stage-card stage-c">
+        <div class="stage-head">
+          <div class="stage-badge badge-c">C AŞAMASI</div>
+          <div class="stage-meta">
+            <h3>Odaklanma — Üçüncül Havuz</h3>
+            <span class="stage-hint">İkinci odak cümlesinden maksimum aday sayı</span>
+          </div>
+          <div class="stage-stat">
+            <strong id="statCCount">0</strong>
+            <span id="statCMax">/ 60</span>
+          </div>
+        </div>
+
+        <div class="phrase-box">
+          <div class="phrase-label-row">
+            <label for="phraseCInput">Odak Cümlesi</label>
+            <button id="btnResetC" class="btn-link" type="button">Varsayılana Dön</button>
+          </div>
+          <textarea id="phraseCInput" rows="2" spellcheck="false">Bu atak gol olacak, görürsünüz.</textarea>
+          <div id="metaC" class="token-meta"></div>
+        </div>
+
+        <div class="pool-section">
+          <div class="pool-title-row">
+            <span>Üçüncül Havuz Sayıları</span>
+            <span class="pool-tip">Detay için topa tıkla</span>
+          </div>
+          <div id="poolCBalls" class="balls-wrap"></div>
+          <div id="poolCBonusWrap" class="bonus-subpool hidden">
+            <div class="subpool-label">+1 Şans Topu Üçüncül Havuzu (1–14)</div>
+            <div id="poolCBonusBalls" class="balls-wrap"></div>
+          </div>
+        </div>
+      </article>
+    </section>
+
+    <!-- STAGE D: Evaluation, Intersection, Elimination & Columns -->
+    <section class="panel stage-d" aria-label="D Aşaması: Değerlendirme ve Kolon Üretimi">
+      <div class="stage-d-header">
+        <div class="stage-d-title-wrap">
+          <div class="stage-badge badge-d">D AŞAMASI</div>
+          <div>
+            <h2>Değerlendirme, Kesişim ve Kolon Üretimi</h2>
+            <p class="panel-subtitle">Birincil (A) ∩ Üçüncül (C) kesişimi alınır, İkincil (B) havuzundakiler elenir, kalanlardan kolonlar üretilir.</p>
+          </div>
+        </div>
+        <div id="verifyBadge" class="verify-badge">
+          ✓ Doğrulandı: B havuzundan 0 sayı kullanıldı
+        </div>
+      </div>
+
+      <!-- Visual Funnel Equation -->
+      <div class="funnel-bar">
+        <div class="funnel-step step-a">
+          <span class="f-label">Birincil (A)</span>
+          <strong id="funnelA">0</strong>
+        </div>
+        <div class="funnel-op">∩</div>
+        <div class="funnel-step step-c">
+          <span class="f-label">Üçüncül (C)</span>
+          <strong id="funnelC">0</strong>
+        </div>
+        <div class="funnel-op">=</div>
+        <div class="funnel-step step-inter">
+          <span class="f-label">Kesişim (A ∩ C)</span>
+          <strong id="funnelInter">0</strong>
+        </div>
+        <div class="funnel-op">−</div>
+        <div class="funnel-step step-b">
+          <span class="f-label">Elenen (B)</span>
+          <strong id="funnelKnocked">0</strong>
+        </div>
+        <div class="funnel-op">=</div>
+        <div class="funnel-step step-final">
+          <span class="f-label">Final Havuz</span>
+          <strong id="funnelFinal">0</strong>
+        </div>
+      </div>
+
+      <!-- Stage D Refinement Controls (Hot / Cold / Simplify) -->
+      <div class="refinement-panel" aria-label="Sonuç Havuzu Sıcak ve Soğuk Filtreleri">
+        <div class="refinement-top">
+          <div class="refinement-title-group">
+            <span class="refinement-kicker">Sonuç Ekranı İnce Ayar</span>
+            <span id="refinementStatusText" class="refinement-status">Saf Final Havuz aktif (ek filtre yok)</span>
+          </div>
+          <button id="btnHotColdModal" class="btn btn-sm btn-ghost" type="button">
+            ✎ Sıcak / Soğuk Listesi
+          </button>
+        </div>
+        <div class="refinement-actions">
+          <button id="btnBoostHot" class="btn btn-hot" type="button" title="Final havuz ile en çok çıkan sıcak sayıların kesişimini alır ve kolonları yeniler">
+            🔥 İhtimal Arttır <span class="btn-sub">(Sıcak Kesişim)</span>
+          </button>
+          <button id="btnToggleCold" class="btn btn-cold" type="button" aria-pressed="false" title="Şans oyununda en az çıkan soğuk sayıları da havuza ekler (B yasaklıları hariç)">
+            ❄️ Az Çıkanları Ekle <span class="btn-sub">(Soğukları Kat)</span>
+          </button>
+          <button id="btnSimplify" class="btn btn-simplify" type="button" title="Sonuç havuzundaki tüm sıcak ve soğuk sayıları çıkartır, kalanlardan kolon üretir">
+            ✂️ Sadeleştir <span class="btn-sub">(Sıcak &amp; Soğuk Çıkar)</span>
+          </button>
+          <button id="btnResetRefinement" class="btn btn-ghost btn-sm" type="button" title="Filtreleri kaldırıp saf Final Havuza dön">
+            ↺ Normal Havuz
+          </button>
+        </div>
+      </div>
+
+      <!-- Intersection & Final Pool Breakdown -->
+      <div class="final-pool-box">
+        <div class="pool-title-row">
+          <span><strong>Kesişim ve Aktif Sonuç Havuzu</strong> <small id="poolDLegend" class="muted">(Altın: Aktif · Turuncu: Sıcak · Buz Mavi: Eklenen Soğuk · Çizili Kırmızı: B ile Elenen)</small></span>
+          <span id="finalPoolSummaryText" class="muted"></span>
+        </div>
+        <div id="poolDBalls" class="balls-wrap"></div>
+        <div id="poolDBonusWrap" class="bonus-subpool hidden">
+          <div class="subpool-label">+1 Şans Topu Kesişim ve Aktif Havuzu (1–14)</div>
+          <div id="poolDBonusBalls" class="balls-wrap"></div>
+        </div>
+      </div>
+
+      <!-- Warning Banner (if pool too small) -->
+      <div id="warningBanner" class="warning-banner hidden">
+        <div id="warningText"></div>
+        <button id="btnRelaxElim" class="btn btn-sm btn-warning" type="button">Eleme Yoğunluğunu Daralt</button>
+      </div>
+
+      <!-- Generated Columns Area -->
+      <div class="columns-header">
+        <h3 id="columnsHeading">Üretilen Kolonlar</h3>
+        <div class="columns-actions">
+          <button id="btnReshuffle" class="btn btn-secondary" type="button">↻ Aynı Havuzdan Yeniden Üret</button>
+          <button id="btnCopyAll" class="btn btn-ghost" type="button">📋 Tümünü Kopyala</button>
+          <button id="btnDownloadTxt" class="btn btn-ghost" type="button">⬇ TXT İndir</button>
+          <button id="btnSaveHistory" class="btn btn-accent" type="button">★ Geçmişe Kaydet</button>
+          <button id="btnClearResults" class="btn btn-danger-ghost" type="button">🗑 Temizle</button>
+        </div>
+      </div>
+
+      <div id="columnsGrid" class="columns-grid"></div>
+    </section>
+
+    <footer class="app-footer">
+      <span>ZırtBırt Yerel Uygulama · Kişisel kullanım amaçlı deterministik metin-sayı motoru · Tüm veriler yalnızca tarayıcınızda saklanır.</span>
+    </footer>
+  </div>
+
+  <!-- Number Inspector Popover / Modal -->
+  <div id="inspectorModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="inspectorTitle">
+    <div class="modal-card modal-sm">
+      <div class="modal-header">
+        <h3 id="inspectorTitle">Sayı Detayı</h3>
+        <button class="modal-close" data-close-modal="inspectorModal" type="button" aria-label="Kapat">✕</button>
+      </div>
+      <div id="inspectorBody" class="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Algorithms Modal -->
+  <div id="algorithmsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="algModalTitle">
+    <div class="modal-card modal-lg">
+      <div class="modal-header">
+        <div>
+          <h3 id="algModalTitle">Algoritma Motoru ve Şeffaflık Raporu</h3>
+          <p class="modal-sub">İstediğin algoritmayı açıp kapatabilir, A / B / C aşamalarında hangi sayıları ürettiğini görebilirsin.</p>
+        </div>
+        <button class="modal-close" data-close-modal="algorithmsModal" type="button" aria-label="Kapat">✕</button>
+      </div>
+      <div class="modal-toolbar">
+        <button id="btnSelectAllAlgs" class="btn btn-sm btn-ghost" type="button">Tümünü Aç</button>
+        <button id="btnApplyAlgs" class="btn btn-sm btn-primary" type="button">Değişiklikleri Uygula ve Hesapla</button>
+      </div>
+      <div id="algorithmsListBody" class="modal-body alg-list"></div>
+    </div>
+  </div>
+
+  <!-- History Drawer Modal -->
+  <div id="historyModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="historyTitle">
+    <div class="modal-card modal-lg">
+      <div class="modal-header">
+        <div>
+          <h3 id="historyTitle">Geçmiş Üretimler</h3>
+          <p class="modal-sub">Kaydettiğin çekiliş kolonlarını buradan inceleyebilir veya kopyalayabilirsin.</p>
+        </div>
+        <button class="modal-close" data-close-modal="historyModal" type="button" aria-label="Kapat">✕</button>
+      </div>
+      <div class="modal-toolbar">
+        <span id="historyInfoText" class="muted"></span>
+        <button id="btnClearHistory" class="btn btn-sm btn-danger-ghost" type="button">Tüm Geçmişi Temizle</button>
+      </div>
+      <div id="historyListBody" class="modal-body history-list"></div>
+    </div>
+  </div>
+
+  <!-- Hot / Cold Numbers Editor Modal -->
+  <div id="hotColdModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="hotColdTitle">
+    <div class="modal-card modal-sm">
+      <div class="modal-header">
+        <div>
+          <h3 id="hotColdTitle">Sıcak ve Soğuk Sayılar</h3>
+          <p class="modal-sub">Seçili oyun için en çok çıkan (sıcak) ve en az çıkan (soğuk) sayıları inceleyebilir veya güncelleyebilirsin.</p>
+        </div>
+        <button class="modal-close" data-close-modal="hotColdModal" type="button" aria-label="Kapat">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="field">
+          <label for="hotNumbersInput">🔥 En Çok Çıkan Sıcak Sayılar (virgülle ayır)</label>
+          <textarea id="hotNumbersInput" rows="3" spellcheck="false"></textarea>
+        </div>
+        <div class="field">
+          <label for="coldNumbersInput">❄️ En Az Çıkan Soğuk Sayılar (virgülle ayır)</label>
+          <textarea id="coldNumbersInput" rows="3" spellcheck="false"></textarea>
+        </div>
+        <div id="bonusHotColdFields" class="hidden" style="display:flex; flex-direction:column; gap:10px; border-top:1px solid rgba(148,163,184,0.16); padding-top:10px;">
+          <div class="field">
+            <label for="bonusHotInput">🔥 +1 Şans Topu Sıcak Sayıları (1–14)</label>
+            <input id="bonusHotInput" type="text" spellcheck="false" />
+          </div>
+          <div class="field">
+            <label for="bonusColdInput">❄️ +1 Şans Topu Soğuk Sayıları (1–14)</label>
+            <input id="bonusColdInput" type="text" spellcheck="false" />
+          </div>
+        </div>
+        <div style="display:flex; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-top:4px;">
+          <button id="btnResetHotCold" class="btn btn-sm btn-ghost" type="button">Varsayılan İstatistiğe Dön</button>
+          <button id="btnSaveHotCold" class="btn btn-sm btn-primary" type="button">Kaydet ve Yeniden Hesapla</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <!-- Classic script loading (works directly via double-click file:// with zero CORS issues) -->
+  <script src="js/sha256.js"></script>
+  <script src="js/games.js"></script>
+  <script src="js/algorithms.js"></script>
+  <script src="js/engine.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
