@@ -25,6 +25,7 @@
       includeCold: false
     },
     singleColumnActive: false,
+    reduceTargetCols: 1,
     reduceRunSeed: 1,
     customHotCold: {},
     lastResult: null
@@ -49,7 +50,8 @@
       'poolCBonusWrap', 'poolCBonusBalls', 'poolDBonusWrap', 'poolDBonusBalls',
       'funnelA', 'funnelC', 'funnelInter', 'funnelKnocked', 'funnelFinal',
       'finalPoolSummaryText', 'verifyBadge', 'warningBanner', 'warningText', 'btnRelaxElim',
-      'refinementStatusText', 'btnBoostHot', 'btnToggleCold', 'btnSimplify', 'btnReduceSingle', 'reduceTargetLabel',
+      'refinementStatusText', 'btnBoostHot', 'btnToggleCold', 'btnSimplify', 'btnReduceSingle',
+      'reduceTargetCols', 'reduceBtnMainLabel', 'reduceTargetLabel',
       'btnResetRefinement', 'reductionLogBox', 'reductionLogTitle', 'reductionLogSummary', 'reductionRoundsList',
       'btnReduceAgain', 'btnExitReduce',
       'btnHotColdModal', 'hotColdModal', 'hotColdTitle', 'hotNumbersInput', 'coldNumbersInput',
@@ -101,12 +103,24 @@
   function updateReduceButtonLabel() {
     const game = ZB.GAMES[state.gameId];
     if (!els.reduceTargetLabel || !game) return;
-    if (game.type === 'ticket') {
-      els.reduceTargetLabel.textContent = '(Tek Bilete)';
-    } else if (game.hasBonus) {
-      els.reduceTargetLabel.textContent = `(${game.pick}+${game.bonus.pick} Sayıya)`;
+    const n = state.reduceTargetCols;
+    const isTicket = game.type === 'ticket';
+
+    if (els.reduceBtnMainLabel) {
+      if (n === 1) {
+        els.reduceBtnMainLabel.textContent = isTicket ? 'Tek Bilete İndirge' : 'Tek Kolona İndirge';
+      } else {
+        els.reduceBtnMainLabel.textContent = isTicket ? `${n} Bilete İndirge` : `${n} Kolona İndirge`;
+      }
+    }
+
+    if (isTicket) {
+      els.reduceTargetLabel.textContent = n === 1 ? '(7 Hane)' : `(${n}×7 Hane)`;
+    } else if (n === 1) {
+      els.reduceTargetLabel.textContent = game.hasBonus ? `(${game.pick}+${game.bonus.pick} Sayıya)` : `(${game.pick} Sayıya)`;
     } else {
-      els.reduceTargetLabel.textContent = `(${game.pick} Sayıya)`;
+      const coreSize = game.pick + Math.ceil(n / 2);
+      els.reduceTargetLabel.textContent = `(${coreSize} Çekirdekten)`;
     }
   }
 
@@ -386,8 +400,9 @@
     els.reductionRoundsList.innerHTML = '';
 
     if (isTicket) {
-      els.reductionLogTitle.textContent = `🎯 Tek Bilete İndirgeme — B Algoritması Eleme Günlüğü (Tur Seti #${red.runSeed})`;
-      els.reductionLogSummary.textContent = `Her basamak için ${red.initialCount} rakamdan "zırt bırt yandan gırt" algoritmasıyla tek kazanan rakam seçildi.`;
+      const nCols = red.targetColumns || 1;
+      els.reductionLogTitle.textContent = `🎯 ${nCols === 1 ? 'Tek Bilete' : nCols + ' Bilete'} İndirgeme — B Algoritması Eleme Günlüğü (Tur Seti #${red.runSeed})`;
+      els.reductionLogSummary.textContent = `Her biletin 7 basamağı için ${red.initialCount} rakamdan "zırt bırt yandan gırt" algoritmasıyla tek kazanan rakamlar seçilerek ${red.producedColumns} bilet üretildi (aşağıda 1. biletin basamak turları):`;
       red.rounds.forEach((r) => {
         const row = document.createElement('div');
         row.className = 'reduction-round-row';
@@ -399,12 +414,15 @@
         els.reductionRoundsList.appendChild(row);
       });
     } else {
+      const nCols = red.targetColumns || 1;
       const totalElim = red.initialCount - red.survivors.length;
-      els.reductionLogTitle.textContent = `🎯 Tek Kolona İndirgeme — B Algoritması Eleme Günlüğü (Tur Seti #${red.runSeed})`;
-      els.reductionLogSummary.textContent = `Başlangıç: ${red.initialCount} sayı → ${red.rounds.length} turda ${totalElim} sayı elendi → Kalan: ${red.survivors.length} sayı (Tek Kolon!)`;
+      els.reductionLogTitle.textContent = `🎯 ${nCols === 1 ? 'Tek Kolona' : nCols + ' Kolona'} İndirgeme — B Algoritması Eleme Günlüğü (Tur Seti #${red.runSeed})`;
+      els.reductionLogSummary.textContent = nCols === 1
+        ? `Başlangıç: ${red.initialCount} sayı → ${red.rounds.length} turda ${totalElim} sayı elendi → Kalan: ${red.survivors.length} sayı (Tek Kolon!)`
+        : `Başlangıç: ${red.initialCount} sayı → ${red.rounds.length} turda ${totalElim} sayı elenerek ${red.survivors.length} çekirdek sayıya indirildi → Bu çekirdekten B elemesiyle ${red.producedColumns} benzersiz kolon üretildi!`;
 
       if (red.rounds.length === 0) {
-        els.reductionRoundsList.innerHTML = '<div class="muted" style="font-size:12px;">Aktif havuz zaten hedef sayı adedindeydi; ek eleme turu gerekmedi.</div>';
+        els.reductionRoundsList.innerHTML = `<div class="muted" style="font-size:12px;">Aktif havuz zaten çekirdek boyutta (${red.survivors.length} sayı) olduğu için doğrudan ${red.producedColumns} benzersiz kolon B elemesiyle çıkarıldı.</div>`;
       } else {
         red.rounds.forEach((r) => {
           const row = document.createElement('div');
@@ -419,6 +437,17 @@
         });
       }
 
+      if (nCols > 1) {
+        const subRow = document.createElement('div');
+        subRow.className = 'reduction-round-row';
+        subRow.innerHTML = `
+          <span class="round-tag" style="color:#fbbf24;">Kolon Çıkarımı</span>
+          <span class="round-nums">Kalan ${red.survivors.length} çekirdek sayı (${red.survivors.map((n) => formatNumber(n, false)).join(', ')}) üzerinden her kolon için B algoritması tekrar çalıştırıldı</span>
+          <span class="round-rem">${red.producedColumns} Kolon ✓</span>
+        `;
+        els.reductionRoundsList.appendChild(subRow);
+      }
+
       if (red.bonusReduction && red.bonusReduction.rounds.length > 0) {
         const bLabel = res.game.hasBonus ? '+1 Şans Topu' : 'SüperStar';
         const bRow = document.createElement('div');
@@ -426,7 +455,7 @@
         bRow.innerHTML = `
           <span class="round-tag" style="color:#f472b6;">${bLabel} (${red.bonusReduction.rounds.length} tur)</span>
           <span class="round-nums">Elenenler: ${red.bonusReduction.eliminatedAll.map((n) => formatNumber(n, false)).join(', ')}</span>
-          <span class="round-rem">Kalan: ${formatNumber(red.bonusReduction.survivors[0], false)} ✓</span>
+          <span class="round-rem">Kalan: ${red.bonusReduction.survivors.map((n) => formatNumber(n, false)).join(', ')} ✓</span>
         `;
         els.reductionRoundsList.appendChild(bRow);
       }
@@ -464,10 +493,13 @@
     }
 
     if (state.singleColumnActive && red) {
+      const nCols = red.targetColumns || 1;
       parts.push(
         red.isTicket
-          ? `🎯 Tek Bilete İndirgendi (7 basamak B elemesi)`
-          : `🎯 B Algoritmasıyla ${red.rounds.length} turda ${red.survivors.length} sayıya indirgendi`
+          ? `🎯 ${nCols === 1 ? 'Tek Bilete' : nCols + ' Bilete'} İndirgendi (B elemesi)`
+          : (nCols === 1
+            ? `🎯 B Algoritmasıyla ${red.rounds.length} turda ${red.survivors.length} sayıya indirgendi`
+            : `🎯 B Algoritmasıyla ${red.rounds.length} turda ${red.survivors.length} çekirdekten ${red.producedColumns} kolona indirgendi`)
       );
     }
 
@@ -515,8 +547,13 @@
 
       const head = document.createElement('div');
       head.className = 'column-card-head';
+      const colLabelText = col.isReducedSingle
+        ? (isTicket ? '🎯 İNDİRGENMİŞ TEK BİLET' : '🎯 İNDİRGENMİŞ TEK KOLON')
+        : (col.isReduced
+          ? `🎯 İndirgenmiş ${isTicket ? 'Bilet' : 'Kolon'} #${col.index}`
+          : `${isTicket ? 'Bilet' : 'Kolon'} #${col.index}`);
       head.innerHTML = `
-        <span class="column-label">${col.isReducedSingle ? (isTicket ? '🎯 İNDİRGENMİŞ TEK BİLET' : '🎯 İNDİRGENMİŞ TEK KOLON') : (isTicket ? 'Bilet' : 'Kolon') + ' #' + col.index}</span>
+        <span class="column-label">${colLabelText}</span>
         <span>${oddCount} Tek · ${evenCount} Çift</span>
       `;
 
@@ -694,7 +731,8 @@
 
     let refreshed;
     if (state.singleColumnActive) {
-      refreshed = ZB.reduceToSingleColumn(state.lastResult, state.lastResult.game, {
+      refreshed = ZB.reduceToColumns(state.lastResult, state.lastResult.game, {
+        targetColumns: state.reduceTargetCols,
         includeSuperStar: state.includeSuperStar,
         refinement: { ...state.refinement },
         hotCold: getHotColdForGame(state.gameId),
@@ -975,7 +1013,9 @@
       else if (res.mainRef.mode === 'simplify') parts.push('Sadeleştir');
       if (res.mainRef.includeCold) parts.push('+Soğuk');
     }
-    if (state.singleColumnActive) parts.push('Tek Kolon');
+    if (state.singleColumnActive) {
+      parts.push(state.reduceTargetCols === 1 ? 'Tek Kolon' : `${state.reduceTargetCols} Kolona İndirgendi`);
+    }
     return parts.length ? ' · ' + parts.join(' ') : '';
   }
 
@@ -1223,20 +1263,33 @@
       applyRefinementAndRegenerate('✂️ Sadeleştirildi: Sıcak ve soğuk sayılar çıkarılıp kalanlardan kolon üretildi');
     });
 
+    els.reduceTargetCols.addEventListener('change', () => {
+      state.reduceTargetCols = Math.max(1, Math.min(10, parseInt(els.reduceTargetCols.value, 10) || 1));
+      updateReduceButtonLabel();
+      if (state.singleColumnActive) {
+        state.reduceRunSeed = 1;
+        applyRefinementAndRegenerate(`🎯 B algoritmasıyla ${state.reduceTargetCols === 1 ? 'tek kolona' : state.reduceTargetCols + ' kolona'} indirgendi`);
+      }
+    });
+
     els.btnReduceSingle.addEventListener('click', () => {
+      state.reduceTargetCols = Math.max(1, Math.min(10, parseInt(els.reduceTargetCols.value, 10) || 1));
+      updateReduceButtonLabel();
       if (state.singleColumnActive) {
         state.reduceRunSeed++;
       } else {
         state.singleColumnActive = true;
         state.reduceRunSeed = 1;
       }
-      applyRefinementAndRegenerate('🎯 B algoritması ("zırt bırt yandan gırt") ile tek kolona indirgendi');
+      applyRefinementAndRegenerate(
+        `🎯 B algoritması ("zırt bırt yandan gırt") ile ${state.reduceTargetCols === 1 ? 'tek kolona' : state.reduceTargetCols + ' kolona'} indirgendi`
+      );
     });
 
     els.btnReduceAgain.addEventListener('click', () => {
       state.singleColumnActive = true;
       state.reduceRunSeed++;
-      applyRefinementAndRegenerate(`🎯 Yeni tur seti (#${state.reduceRunSeed}) ile tek kolona indirgendi`);
+      applyRefinementAndRegenerate(`🎯 Yeni tur seti (#${state.reduceRunSeed}) ile ${state.reduceTargetCols === 1 ? 'tek kolona' : state.reduceTargetCols + ' kolona'} indirgendi`);
     });
 
     els.btnExitReduce.addEventListener('click', () => {
