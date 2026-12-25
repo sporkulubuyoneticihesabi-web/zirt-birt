@@ -276,9 +276,23 @@
           <button id="btnSimplify" class="btn btn-simplify" type="button" title="Sonuç havuzundaki tüm sıcak ve soğuk sayıları çıkartır, kalanlardan kolon üretir">
             ✂️ Sadeleştir <span class="btn-sub">(Sıcak &amp; Soğuk Çıkar)</span>
           </button>
-          <button id="btnReduceSingle" class="btn btn-reduce" type="button" title="İkincil havuzdaki 'zırt bırt yandan gırt' eleme algoritmasını sürekli çalıştırarak tek kolon kalana kadar eler">
-            🎯 Tek Kolona İndirge <span id="reduceTargetLabel" class="btn-sub">(6 Sayıya)</span>
-          </button>
+          <div class="reduce-control-group" title="Zırt bırt yandan gırt eleme algoritmasıyla 1'den 10 kolona kadar ayarlı indirgeme yap">
+            <select id="reduceTargetCols" class="reduce-select" aria-label="İndirgenecek kolon sayısı">
+              <option value="1" selected>1 Kolon (Tek)</option>
+              <option value="2">2 Kolon</option>
+              <option value="3">3 Kolon</option>
+              <option value="4">4 Kolon</option>
+              <option value="5">5 Kolon</option>
+              <option value="6">6 Kolon</option>
+              <option value="7">7 Kolon</option>
+              <option value="8">8 Kolon</option>
+              <option value="9">9 Kolon</option>
+              <option value="10">10 Kolon</option>
+            </select>
+            <button id="btnReduceSingle" class="btn btn-reduce" type="button">
+              🎯 <span id="reduceBtnMainLabel">Tek Kolona İndirge</span> <span id="reduceTargetLabel" class="btn-sub">(6 Sayıya)</span>
+            </button>
+          </div>
           <button id="btnResetRefinement" class="btn btn-ghost btn-sm" type="button" title="Filtreleri kaldırıp saf Final Havuza dön">
             ↺ Normal Havuz
           </button>
