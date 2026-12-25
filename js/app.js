@@ -25,7 +25,9 @@
       includeCold: false
     },
     singleColumnActive: false,
+    reductionStyle: 'core', // 'core' | 'diverse'
     reduceTargetCols: 1,
+    diverseTargetCols: 3,
     reduceRunSeed: 1,
     customHotCold: {},
     lastResult: null
@@ -52,6 +54,7 @@
       'finalPoolSummaryText', 'verifyBadge', 'warningBanner', 'warningText', 'btnRelaxElim',
       'refinementStatusText', 'btnBoostHot', 'btnToggleCold', 'btnSimplify', 'btnReduceSingle',
       'reduceTargetCols', 'reduceBtnMainLabel', 'reduceTargetLabel',
+      'diverseTargetCols', 'btnReduceDiverse', 'diverseBtnMainLabel', 'diverseTargetLabel',
       'btnResetRefinement', 'reductionLogBox', 'reductionLogTitle', 'reductionLogSummary', 'reductionRoundsList',
       'btnReduceAgain', 'btnExitReduce',
       'btnHotColdModal', 'hotColdModal', 'hotColdTitle', 'hotNumbersInput', 'coldNumbersInput',
@@ -121,6 +124,11 @@
     } else {
       const coreSize = game.pick + Math.ceil(n / 2);
       els.reduceTargetLabel.textContent = `(${coreSize} Çekirdekten)`;
+    }
+
+    if (els.diverseTargetLabel) {
+      const dn = state.diverseTargetCols;
+      els.diverseTargetLabel.textContent = isTicket ? `(${dn} Bilet)` : `(${dn} Kolon)`;
     }
   }
 
@@ -259,10 +267,12 @@
     let statusHtml;
     if (isKnocked) {
       statusHtml = '<strong style="color:#fb7185;">B Aşaması Tarafından Elendi (Kullanılmayacak)</strong>';
+    } else if (reducedRound === 'D') {
+      statusHtml = '<strong style="color:#fb7185;">✨ Farklılaştırarak İndirgeme sırasında B algoritması tarafından elendi (seçilen kolonlarda yer almadı)</strong>';
     } else if (reducedRound) {
-      statusHtml = `<strong style="color:#fb7185;">🎯 Tek Kolona İndirgeme · Tur #${reducedRound} içinde "zırt bırt yandan gırt" algoritmasıyla elendi</strong>`;
+      statusHtml = `<strong style="color:#fb7185;">🎯 İndirgeme · Tur #${reducedRound} içinde "zırt bırt yandan gırt" algoritmasıyla elendi</strong>`;
     } else if (isReducedSurvivor) {
-      statusHtml = `<strong style="color:#fbbf24;">🏆 Tek Kolona İndirgeme Kazananı! (Tüm B eleme turlarından sağ çıktı)</strong>`;
+      statusHtml = `<strong style="color:#fbbf24;">🏆 İndirgeme Kazananı! (B eleme turlarından sağ çıkıp kolonlara girdi)</strong>`;
     } else if (addedColdSet.has(num)) {
       statusHtml = '<strong style="color:#7dd3fc;">❄️ Az Çıkan Soğuk Sayı Olarak Aktif Havuza Eklendi</strong>';
     } else if (!workingSet.has(num)) {
@@ -352,7 +362,8 @@
         cls = 'ball-knocked';
       } else if (hasReduction && reducedRoundMap && reducedRoundMap.has(n)) {
         cls = 'ball-reduced-out';
-        customBadge = 'T' + reducedRoundMap.get(n);
+        const rVal = reducedRoundMap.get(n);
+        customBadge = rVal === 'D' ? '−' : 'T' + rVal;
       } else if (hasReduction && reducedSurvivorSet && reducedSurvivorSet.has(n)) {
         cls = 'ball-final';
         score = rangeEval.finalScores.get(n) || null;
@@ -398,6 +409,43 @@
     els.reductionLogBox.classList.remove('hidden');
     const isTicket = red.isTicket;
     els.reductionRoundsList.innerHTML = '';
+
+    if (red.isDiverse) {
+      const nCols = red.targetColumns || 1;
+      if (isTicket) {
+        els.reductionLogTitle.textContent = `✨ Farklılaştırarak ${nCols} Bilete İndirgeme — B Algoritması Günlüğü (Tur Seti #${red.runSeed})`;
+        els.reductionLogSummary.textContent = `"Zırt bırt yandan gırt" elemesiyle her bilette farklı rakamlara öncelik verilerek ${red.producedColumns} benzersiz bilet üretildi (${red.uniqueNumbersUsed} farklı rakam kullanıldı).`;
+        red.rounds.forEach((r) => {
+          const row = document.createElement('div');
+          row.className = 'reduction-round-row';
+          row.innerHTML = `
+            <span class="round-tag" style="color:#5eead4;">${r.label}</span>
+            <span class="round-nums">${r.diverseLine}</span>
+            <span class="round-rem">Benzersiz ✓</span>
+          `;
+          els.reductionRoundsList.appendChild(row);
+        });
+      } else {
+        const overlapText = red.avgOverlap === 0
+          ? '0.0 ortak sayı (Tamamen Ayrık ✓)'
+          : `ort. ${red.avgOverlap} ortak sayı (Maksimum Çeşitlilik ✓)`;
+        els.reductionLogTitle.textContent = `✨ Farklılaştırarak ${nCols} Kolona İndirgeme — B Algoritması Günlüğü (Tur Seti #${red.runSeed})`;
+        els.reductionLogSummary.textContent = `Aktif ${red.initialCount} sayıdan ${red.uniqueNumbersUsed} benzersiz sayı kullanıldı · Kolonlar arası ${overlapText}`;
+        red.rounds.forEach((r) => {
+          const row = document.createElement('div');
+          row.className = 'reduction-round-row';
+          const numsStr = r.survivors.map((n) => formatNumber(n, false)).join(' - ') +
+            (r.bonusVal !== null && r.bonusVal !== undefined ? `  + ${formatNumber(r.bonusVal, false)}` : '');
+          row.innerHTML = `
+            <span class="round-tag" style="color:#5eead4;">${r.label}</span>
+            <span class="round-nums">Kalanlar: ${numsStr}</span>
+            <span class="round-rem">${r.remainingCount} sayı ✓</span>
+          `;
+          els.reductionRoundsList.appendChild(row);
+        });
+      }
+      return;
+    }
 
     if (isTicket) {
       const nCols = red.targetColumns || 1;
@@ -472,7 +520,8 @@
     els.btnSimplify.classList.toggle('active', ref.mode === 'simplify');
     els.btnToggleCold.classList.toggle('active', ref.includeCold);
     els.btnToggleCold.setAttribute('aria-pressed', ref.includeCold ? 'true' : 'false');
-    els.btnReduceSingle.classList.toggle('active', state.singleColumnActive);
+    els.btnReduceSingle.classList.toggle('active', state.singleColumnActive && state.reductionStyle === 'core');
+    els.btnReduceDiverse.classList.toggle('active', state.singleColumnActive && state.reductionStyle === 'diverse');
 
     const parts = [];
     if (ref.mode === 'boost') {
@@ -494,13 +543,21 @@
 
     if (state.singleColumnActive && red) {
       const nCols = red.targetColumns || 1;
-      parts.push(
-        red.isTicket
-          ? `🎯 ${nCols === 1 ? 'Tek Bilete' : nCols + ' Bilete'} İndirgendi (B elemesi)`
-          : (nCols === 1
-            ? `🎯 B Algoritmasıyla ${red.rounds.length} turda ${red.survivors.length} sayıya indirgendi`
-            : `🎯 B Algoritmasıyla ${red.rounds.length} turda ${red.survivors.length} çekirdekten ${red.producedColumns} kolona indirgendi`)
-      );
+      if (red.isDiverse) {
+        parts.push(
+          red.isTicket
+            ? `✨ Farklılaştırarak ${nCols} Bilete İndirgendi (${red.uniqueNumbersUsed} farklı rakam)`
+            : `✨ Farklılaştırarak ${red.producedColumns} Kolona İndirgendi (${red.uniqueNumbersUsed} benzersiz sayı · ort. ${red.avgOverlap} ortak)`
+        );
+      } else {
+        parts.push(
+          red.isTicket
+            ? `🎯 ${nCols === 1 ? 'Tek Bilete' : nCols + ' Bilete'} İndirgendi (B elemesi)`
+            : (nCols === 1
+              ? `🎯 B Algoritmasıyla ${red.rounds.length} turda ${red.survivors.length} sayıya indirgendi`
+              : `🎯 B Algoritmasıyla ${red.rounds.length} turda ${red.survivors.length} çekirdekten ${red.producedColumns} kolona indirgendi`)
+        );
+      }
     }
 
     els.refinementStatusText.textContent = `${parts.join(' · ')} → Aktif Havuz: ${activeCount} sayı`;
@@ -548,10 +605,14 @@
       const head = document.createElement('div');
       head.className = 'column-card-head';
       const colLabelText = col.isReducedSingle
-        ? (isTicket ? '🎯 İNDİRGENMİŞ TEK BİLET' : '🎯 İNDİRGENMİŞ TEK KOLON')
-        : (col.isReduced
-          ? `🎯 İndirgenmiş ${isTicket ? 'Bilet' : 'Kolon'} #${col.index}`
-          : `${isTicket ? 'Bilet' : 'Kolon'} #${col.index}`);
+        ? (col.isDiverse
+          ? (isTicket ? '✨ FARKLILAŞTIRILMIŞ TEK BİLET' : '✨ FARKLILAŞTIRILMIŞ TEK KOLON')
+          : (isTicket ? '🎯 İNDİRGENMİŞ TEK BİLET' : '🎯 İNDİRGENMİŞ TEK KOLON'))
+        : (col.isDiverse
+          ? `✨ Farklılaştırılmış ${isTicket ? 'Bilet' : 'Kolon'} #${col.index}`
+          : (col.isReduced
+            ? `🎯 İndirgenmiş ${isTicket ? 'Bilet' : 'Kolon'} #${col.index}`
+            : `${isTicket ? 'Bilet' : 'Kolon'} #${col.index}`));
       head.innerHTML = `
         <span class="column-label">${colLabelText}</span>
         <span>${oddCount} Tek · ${evenCount} Çift</span>
@@ -730,7 +791,15 @@
     state.includeSuperStar = els.includeSuperStar.checked;
 
     let refreshed;
-    if (state.singleColumnActive) {
+    if (state.singleColumnActive && state.reductionStyle === 'diverse') {
+      refreshed = ZB.reduceToDiverseColumns(state.lastResult, state.lastResult.game, {
+        targetColumns: state.diverseTargetCols,
+        includeSuperStar: state.includeSuperStar,
+        refinement: { ...state.refinement },
+        hotCold: getHotColdForGame(state.gameId),
+        runSeed: state.reduceRunSeed
+      });
+    } else if (state.singleColumnActive) {
       refreshed = ZB.reduceToColumns(state.lastResult, state.lastResult.game, {
         targetColumns: state.reduceTargetCols,
         includeSuperStar: state.includeSuperStar,
@@ -831,6 +900,7 @@
     els.btnToggleCold.classList.remove('active');
     els.btnToggleCold.setAttribute('aria-pressed', 'false');
     els.btnReduceSingle.classList.remove('active');
+    els.btnReduceDiverse.classList.remove('active');
     els.reductionLogBox.classList.add('hidden');
     els.reductionRoundsList.innerHTML = '';
     els.refinementStatusText.textContent = 'Temizlendi — yeni hesaplama için "Havuzları Hesapla ve Kolonları Üret" butonuna basın';
@@ -1014,7 +1084,11 @@
       if (res.mainRef.includeCold) parts.push('+Soğuk');
     }
     if (state.singleColumnActive) {
-      parts.push(state.reduceTargetCols === 1 ? 'Tek Kolon' : `${state.reduceTargetCols} Kolona İndirgendi`);
+      if (state.reductionStyle === 'diverse') {
+        parts.push(`Farklılaştırarak ${state.diverseTargetCols} Kolon`);
+      } else {
+        parts.push(state.reduceTargetCols === 1 ? 'Tek Kolon' : `${state.reduceTargetCols} Kolona İndirgendi`);
+      }
     }
     return parts.length ? ' · ' + parts.join(' ') : '';
   }
@@ -1266,7 +1340,7 @@
     els.reduceTargetCols.addEventListener('change', () => {
       state.reduceTargetCols = Math.max(1, Math.min(10, parseInt(els.reduceTargetCols.value, 10) || 1));
       updateReduceButtonLabel();
-      if (state.singleColumnActive) {
+      if (state.singleColumnActive && state.reductionStyle === 'core') {
         state.reduceRunSeed = 1;
         applyRefinementAndRegenerate(`🎯 B algoritmasıyla ${state.reduceTargetCols === 1 ? 'tek kolona' : state.reduceTargetCols + ' kolona'} indirgendi`);
       }
@@ -1275,10 +1349,11 @@
     els.btnReduceSingle.addEventListener('click', () => {
       state.reduceTargetCols = Math.max(1, Math.min(10, parseInt(els.reduceTargetCols.value, 10) || 1));
       updateReduceButtonLabel();
-      if (state.singleColumnActive) {
+      if (state.singleColumnActive && state.reductionStyle === 'core') {
         state.reduceRunSeed++;
       } else {
         state.singleColumnActive = true;
+        state.reductionStyle = 'core';
         state.reduceRunSeed = 1;
       }
       applyRefinementAndRegenerate(
@@ -1286,10 +1361,37 @@
       );
     });
 
+    els.diverseTargetCols.addEventListener('change', () => {
+      state.diverseTargetCols = Math.max(1, Math.min(10, parseInt(els.diverseTargetCols.value, 10) || 1));
+      updateReduceButtonLabel();
+      if (state.singleColumnActive && state.reductionStyle === 'diverse') {
+        state.reduceRunSeed = 1;
+        applyRefinementAndRegenerate(`✨ Farklılaştırarak ${state.diverseTargetCols} benzersiz kolona indirgendi`);
+      }
+    });
+
+    els.btnReduceDiverse.addEventListener('click', () => {
+      state.diverseTargetCols = Math.max(1, Math.min(10, parseInt(els.diverseTargetCols.value, 10) || 1));
+      updateReduceButtonLabel();
+      if (state.singleColumnActive && state.reductionStyle === 'diverse') {
+        state.reduceRunSeed++;
+      } else {
+        state.singleColumnActive = true;
+        state.reductionStyle = 'diverse';
+        state.reduceRunSeed = 1;
+      }
+      applyRefinementAndRegenerate(
+        `✨ "Zırt bırt yandan gırt" ile farklılaştırarak ${state.diverseTargetCols} benzersiz kolona indirgendi`
+      );
+    });
+
     els.btnReduceAgain.addEventListener('click', () => {
       state.singleColumnActive = true;
       state.reduceRunSeed++;
-      applyRefinementAndRegenerate(`🎯 Yeni tur seti (#${state.reduceRunSeed}) ile ${state.reduceTargetCols === 1 ? 'tek kolona' : state.reduceTargetCols + ' kolona'} indirgendi`);
+      const label = state.reductionStyle === 'diverse'
+        ? `✨ Yeni tur seti (#${state.reduceRunSeed}) ile farklılaştırarak ${state.diverseTargetCols} kolona indirgendi`
+        : `🎯 Yeni tur seti (#${state.reduceRunSeed}) ile ${state.reduceTargetCols === 1 ? 'tek kolona' : state.reduceTargetCols + ' kolona'} indirgendi`;
+      applyRefinementAndRegenerate(label);
     });
 
     els.btnExitReduce.addEventListener('click', () => {
