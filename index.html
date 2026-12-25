@@ -276,7 +276,7 @@
           <button id="btnSimplify" class="btn btn-simplify" type="button" title="Sonuç havuzundaki tüm sıcak ve soğuk sayıları çıkartır, kalanlardan kolon üretir">
             ✂️ Sadeleştir <span class="btn-sub">(Sıcak &amp; Soğuk Çıkar)</span>
           </button>
-          <div class="reduce-control-group" title="Zırt bırt yandan gırt eleme algoritmasıyla 1'den 10 kolona kadar ayarlı indirgeme yap">
+          <div class="reduce-control-group" title="Zırt bırt yandan gırt eleme algoritmasıyla çekirdek havuzdan 1–10 kolona indirgeme yap">
             <select id="reduceTargetCols" class="reduce-select" aria-label="İndirgenecek kolon sayısı">
               <option value="1" selected>1 Kolon (Tek)</option>
               <option value="2">2 Kolon</option>
@@ -291,6 +291,23 @@
             </select>
             <button id="btnReduceSingle" class="btn btn-reduce" type="button">
               🎯 <span id="reduceBtnMainLabel">Tek Kolona İndirge</span> <span id="reduceTargetLabel" class="btn-sub">(6 Sayıya)</span>
+            </button>
+          </div>
+          <div class="diverse-control-group" title="Zırt bırt yandan gırt algoritmasıyla her kolon için farklı/kullanılmamış sayıları seçerek 1–10 benzersiz kolona indirger">
+            <select id="diverseTargetCols" class="diverse-select" aria-label="Farklılaştırarak indirgenecek kolon sayısı">
+              <option value="1">1 Kolon</option>
+              <option value="2">2 Kolon</option>
+              <option value="3" selected>3 Kolon</option>
+              <option value="4">4 Kolon</option>
+              <option value="5">5 Kolon</option>
+              <option value="6">6 Kolon</option>
+              <option value="7">7 Kolon</option>
+              <option value="8">8 Kolon</option>
+              <option value="9">9 Kolon</option>
+              <option value="10">10 Kolon</option>
+            </select>
+            <button id="btnReduceDiverse" class="btn btn-diverse" type="button">
+              ✨ <span id="diverseBtnMainLabel">Farklılaştırarak İndirge</span> <span id="diverseTargetLabel" class="btn-sub">(3 Kolon)</span>
             </button>
           </div>
           <button id="btnResetRefinement" class="btn btn-ghost btn-sm" type="button" title="Filtreleri kaldırıp saf Final Havuza dön">
