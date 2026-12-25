@@ -62,7 +62,7 @@
       'columnsHeading', 'columnsGrid', 'btnReshuffle', 'btnAddAllNotepad', 'btnCopyAll', 'btnDownloadTxt',
       'btnSaveHistory', 'btnAlgorithmsModal', 'activeAlgCount', 'btnHistoryDrawer', 'historyCount',
       'btnNotepadModal', 'notepadCount', 'notepadModal', 'notepadInfoText', 'notepadTextarea',
-      'btnNotepadCopy', 'btnNotepadDownload', 'btnNotepadClear',
+      'btnNotepadCopy', 'btnNotepadDownload', 'btnNotepadClear', 'btnInstallPwa',
       'inspectorModal', 'inspectorTitle', 'inspectorBody',
       'algorithmsModal', 'algorithmsListBody', 'btnSelectAllAlgs', 'btnApplyAlgs',
       'historyModal', 'historyListBody', 'historyInfoText', 'btnClearHistory', 'toast'
@@ -1520,8 +1520,62 @@
     });
   }
 
+  /* PWA Service Worker & Install Prompt */
+  let deferredInstallPrompt = null;
+
+  function initPwa() {
+    const isHttp = location.protocol === 'http:' || location.protocol === 'https:';
+    if (isHttp && 'serviceWorker' in navigator) {
+      navigator.serviceWorker.register('./sw.js').catch(() => {
+        // ignore SW registration failure on restricted origins
+      });
+    }
+
+    const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+    const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent);
+
+    if (!isStandalone && isIos && els.btnInstallPwa) {
+      els.btnInstallPwa.classList.remove('hidden');
+    }
+
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      deferredInstallPrompt = e;
+      if (els.btnInstallPwa) els.btnInstallPwa.classList.remove('hidden');
+    });
+
+    window.addEventListener('appinstalled', () => {
+      deferredInstallPrompt = null;
+      if (els.btnInstallPwa) els.btnInstallPwa.classList.add('hidden');
+      showToast('ZırtBırt cihazına kuruldu!');
+    });
+
+    if (els.btnInstallPwa) {
+      els.btnInstallPwa.addEventListener('click', async () => {
+        if (deferredInstallPrompt) {
+          deferredInstallPrompt.prompt();
+          try {
+            const choice = await deferredInstallPrompt.userChoice;
+            if (choice && choice.outcome === 'accepted') {
+              showToast('Uygulama kuruluyor...');
+            }
+          } catch (err) {
+            // ignore
+          }
+          deferredInstallPrompt = null;
+          els.btnInstallPwa.classList.add('hidden');
+        } else if (isIos) {
+          showToast('iPhone/iPad: Paylaş (⬆) simgesine basıp "Ana Ekrana Ekle" seçeneğini seç.');
+        } else {
+          showToast('Tarayıcı menüsünden "Uygulamayı Yükle" veya "Ana Ekrana Ekle" seçebilirsin.');
+        }
+      });
+    }
+  }
+
   function boot() {
     initElements();
+    initPwa();
     state.customHotCold = loadCustomHotCold();
     renderGameCards();
     updateReduceButtonLabel();
