@@ -896,6 +896,39 @@ textarea {
   box-shadow: 0 6px 18px rgba(168, 85, 247, 0.35);
 }
 
+.reduce-control-group {
+  display: inline-flex;
+  align-items: stretch;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid rgba(244, 63, 94, 0.5);
+  background: rgba(244, 63, 94, 0.12);
+}
+
+.reduce-select {
+  width: auto !important;
+  height: auto !important;
+  min-width: 112px;
+  border: none !important;
+  border-right: 1px solid rgba(244, 63, 94, 0.35) !important;
+  border-radius: 0 !important;
+  background: rgba(8, 13, 26, 0.72) !important;
+  color: #fecdd3 !important;
+  font-size: 12.5px !important;
+  font-weight: 700;
+  padding: 7px 10px !important;
+  cursor: pointer;
+}
+
+.reduce-select:focus {
+  box-shadow: none !important;
+}
+
+.reduce-control-group .btn-reduce {
+  border: none;
+  border-radius: 0;
+}
+
 .btn-reduce {
   background: rgba(244, 63, 94, 0.16);
   color: #fecdd3;
