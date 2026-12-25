@@ -18,6 +18,9 @@
         </div>
       </div>
       <div class="header-actions">
+        <button id="btnNotepadModal" class="btn btn-accent" type="button">
+          <span class="btn-icon">📒</span> Not Defteri (<span id="notepadCount">0</span>)
+        </button>
         <button id="btnAlgorithmsModal" class="btn btn-ghost" type="button">
           <span class="btn-icon">⚙</span> Algoritmalar (<span id="activeAlgCount">12</span>/12)
         </button>
@@ -321,6 +324,7 @@
         <h3 id="columnsHeading">Üretilen Kolonlar</h3>
         <div class="columns-actions">
           <button id="btnReshuffle" class="btn btn-secondary" type="button">↻ Aynı Havuzdan Yeniden Üret</button>
+          <button id="btnAddAllNotepad" class="btn btn-notepad" type="button">📒 Not Defterine Ekle</button>
           <button id="btnCopyAll" class="btn btn-ghost" type="button">📋 Tümünü Kopyala</button>
           <button id="btnDownloadTxt" class="btn btn-ghost" type="button">⬇ TXT İndir</button>
           <button id="btnSaveHistory" class="btn btn-accent" type="button">★ Geçmişe Kaydet</button>
@@ -416,6 +420,30 @@
           <button id="btnResetHotCold" class="btn btn-sm btn-ghost" type="button">Varsayılan İstatistiğe Dön</button>
           <button id="btnSaveHotCold" class="btn btn-sm btn-primary" type="button">Kaydet ve Yeniden Hesapla</button>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Notepad Modal (Not Defteri) -->
+  <div id="notepadModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="notepadTitle">
+    <div class="modal-card modal-lg">
+      <div class="modal-header">
+        <div>
+          <h3 id="notepadTitle">📒 Not Defteri</h3>
+          <p class="modal-sub">Eklediğin kolonlar burada birikir. İçinde düzenleme yapabilir, kopyalayabilir veya Windows Not Defteri (.txt) olarak indirebilirsin.</p>
+        </div>
+        <button class="modal-close" data-close-modal="notepadModal" type="button" aria-label="Kapat">✕</button>
+      </div>
+      <div class="modal-toolbar">
+        <span id="notepadInfoText" class="muted">0 satır</span>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button id="btnNotepadCopy" class="btn btn-sm btn-ghost" type="button">📋 Tümünü Kopyala</button>
+          <button id="btnNotepadDownload" class="btn btn-sm btn-primary" type="button">💾 Not Defteri (.txt) İndir</button>
+          <button id="btnNotepadClear" class="btn btn-sm btn-danger-ghost" type="button">🗑 Temizle</button>
+        </div>
+      </div>
+      <div class="modal-body">
+        <textarea id="notepadTextarea" class="notepad-area" rows="14" spellcheck="false" placeholder="Henüz not eklenmedi. Çıkan kolonların yanındaki '📒 Not Defterine Ekle' butonuna basarak buraya ekleyebilir veya doğrudan not yazabilirsin..."></textarea>
       </div>
     </div>
   </div>
