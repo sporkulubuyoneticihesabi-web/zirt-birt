@@ -492,9 +492,337 @@
     };
   }
 
+  /**
+   * Computes a deterministic tie-break score (0..65535) for a number using Stage B's phrase & round.
+   */
+  function stageBScoreHash(phraseB, roundIdx, num, runSeed) {
+    const bytes = global.ZirtBirt.sha256Bytes(`${phraseB}|REDUCE_TIE|${runSeed}|R${roundIdx}|${num}`);
+    return (bytes[0] << 8) | bytes[1];
+  }
+
+  /**
+   * Iteratively runs Stage B's 3x "zırt bırt yandan gırt" elimination algorithms round by round
+   * on `startingPool` until EXACTLY `targetCount` numbers survive.
+   * Guaranteed finite termination & never overshoots below `targetCount`.
+   */
+  function reduceRangeToTarget(params) {
+    const {
+      startingPool,
+      targetCount,
+      min,
+      max,
+      phraseB,
+      enabledAlgorithmIds,
+      salt = '',
+      runSeed = 1
+    } = params;
+
+    let survivors = Array.from(new Set(startingPool)).sort((a, b) => a - b);
+    const initialCount = survivors.length;
+    const rounds = [];
+    const eliminatedRoundMap = new Map(); // number -> roundNumber (1-based)
+    const eliminatedAll = [];
+
+    if (survivors.length <= targetCount) {
+      return {
+        initialCount,
+        targetCount,
+        survivors,
+        rounds,
+        eliminatedAll,
+        eliminatedRoundMap,
+        alreadyAtOrBelowTarget: true
+      };
+    }
+
+    const maxRounds = 80;
+    let roundIdx = 0;
+
+    while (survivors.length > targetCount && roundIdx < maxRounds) {
+      roundIdx++;
+      const needToRemove = survivors.length - targetCount;
+
+      // Run Stage B's 12 algorithms with an evolved phrase per round so ALL 12 algorithms shift cleanly
+      const roundSalt = `${salt}|REDUCE|RUN${runSeed}|R${roundIdx}|N${survivors.length}`;
+      const roundPhrase = `${phraseB} · ${roundIdx}. tur${runSeed > 1 ? ' #' + runSeed : ''}${salt ? ' ' + salt : ''}`;
+      const roundPoolB = global.ZirtBirt.generatePool({
+        phrase: roundPhrase,
+        min,
+        max,
+        mode: 'eliminate-wide',
+        enabledAlgorithmIds,
+        salt: roundSalt,
+        maxEliminationRatio: null
+      });
+
+      const survivorSet = new Set(survivors);
+      const directHits = roundPoolB.numbers.filter((n) => survivorSet.has(n));
+
+      // Gradual cascade cap per round so elimination progresses smoothly & transparently
+      const maxThisRound = Math.max(1, Math.min(needToRemove, Math.ceil(needToRemove * 0.45)));
+
+      let candidates;
+      let usedFallback = false;
+      const isSmallRange = (max - min + 1) <= 14;
+
+      if (isSmallRange) {
+        // For tiny ranges (0-9 Milli Piyango, 1-14 +1 top), score all survivors with B algorithm hit + B SHA-256
+        // so digits like 0 aren't artificially immune across all 7 ticket positions
+        candidates = survivors.slice().sort((a, b) => {
+          const hA = stageBScoreHash(phraseB, roundIdx, a, runSeed + '|' + salt);
+          const hB = stageBScoreHash(phraseB, roundIdx, b, runSeed + '|' + salt);
+          const rankA = (roundPoolB.scores.get(a) ? 2 : 0) + (hA % 24);
+          const rankB = (roundPoolB.scores.get(b) ? 2 : 0) + (hB % 24);
+          if (rankB !== rankA) return rankB - rankA;
+          return hB - hA;
+        });
+      } else if (directHits.length > 0) {
+        candidates = directHits.slice().sort((a, b) => {
+          const hA = stageBScoreHash(phraseB, roundIdx, a, runSeed + '|' + salt);
+          const hB = stageBScoreHash(phraseB, roundIdx, b, runSeed + '|' + salt);
+          const rankA = (roundPoolB.scores.get(a) || 0) * 2 + (hA % 5);
+          const rankB = (roundPoolB.scores.get(b) || 0) * 2 + (hB % 5);
+          if (rankB !== rankA) return rankB - rankA;
+          return hB - hA;
+        });
+      } else {
+        // Fallback: score surviving numbers directly via Stage B's SHA-256 signature so loop always finishes
+        usedFallback = true;
+        candidates = survivors.slice().sort((a, b) => {
+          return stageBScoreHash(phraseB, roundIdx, b, runSeed + '|' + salt) -
+                 stageBScoreHash(phraseB, roundIdx, a, runSeed + '|' + salt);
+        });
+      }
+
+      const toRemove = candidates.slice(0, Math.min(maxThisRound, candidates.length)).sort((a, b) => a - b);
+      const removeSet = new Set(toRemove);
+      survivors = survivors.filter((n) => !removeSet.has(n));
+
+      toRemove.forEach((n) => {
+        eliminatedRoundMap.set(n, roundIdx);
+        eliminatedAll.push(n);
+      });
+
+      rounds.push({
+        round: roundIdx,
+        eliminated: toRemove,
+        remainingCount: survivors.length,
+        usedFallback
+      });
+    }
+
+    return {
+      initialCount,
+      targetCount,
+      survivors,
+      rounds,
+      eliminatedAll: eliminatedAll.sort((a, b) => a - b),
+      eliminatedRoundMap,
+      alreadyAtOrBelowTarget: false
+    };
+  }
+
+  /**
+   * Reduces the active result pool to ONE SINGLE COLUMN (or ONE 7-digit Milli Piyango ticket)
+   * strictly by repeatedly running Stage B's elimination algorithms.
+   */
+  function reduceToSingleColumn(evaluation, game, options) {
+    const {
+      includeSuperStar = false,
+      refinement = { mode: 'normal', includeCold: false },
+      hotCold = null,
+      runSeed = 1
+    } = options;
+
+    const main = evaluation.main;
+    const bonusEval = evaluation.bonus;
+    const phraseB = (evaluation.config && evaluation.config.phraseB) || main.poolB.phrase;
+    const enabledAlgorithmIds = evaluation.config ? evaluation.config.enabledAlgorithmIds : null;
+    const hc = hotCold || (global.ZirtBirt.DEFAULT_HOT_COLD && global.ZirtBirt.DEFAULT_HOT_COLD[game.id]) || { hot: [], cold: [] };
+
+    const mainRef = applyRefinementToRange(main, hc.hot || [], hc.cold || [], refinement);
+    let bonusRef = null;
+    if (game.hasBonus && bonusEval) {
+      bonusRef = applyRefinementToRange(bonusEval, hc.bonusHot || [], hc.bonusCold || [], refinement);
+    }
+
+    // Special case: Milli Piyango Bileti (7 positions, each reduced from allowed digits -> 1 winning digit)
+    if (game.type === 'ticket') {
+      if (mainRef.workingPool.length === 0) {
+        return {
+          columns: [],
+          mainRef,
+          bonusRef,
+          reduction: null,
+          verifiedZeroB: true,
+          violations: 0,
+          warning: 'Aktif sonuç havuzunda hiç rakam kalmadığı için tek bilete indirgenemedi.'
+        };
+      }
+
+      const ticketDigits = [];
+      const positionRounds = [];
+      for (let pos = 1; pos <= game.pick; pos++) {
+        const posRes = reduceRangeToTarget({
+          startingPool: mainRef.workingPool,
+          targetCount: 1,
+          min: game.min,
+          max: game.max,
+          phraseB,
+          enabledAlgorithmIds,
+          salt: `${game.id}|POS${pos}`,
+          runSeed
+        });
+        const winner = posRes.survivors[0];
+        ticketDigits.push(winner);
+        positionRounds.push({
+          round: pos,
+          label: `${pos}. Basamak (${posRes.rounds.length} tur)`,
+          eliminated: posRes.eliminatedAll,
+          remainingCount: 1,
+          winner
+        });
+      }
+
+      const forbiddenB = new Set(main.poolB.numbers);
+      const violations = ticketDigits.filter((d) => forbiddenB.has(d)).length;
+
+      return {
+        columns: [{
+          index: 1,
+          numbers: ticketDigits,
+          ticketString: ticketDigits.join(''),
+          bonus: null,
+          isReducedSingle: true
+        }],
+        mainRef,
+        bonusRef,
+        reduction: {
+          isTicket: true,
+          runSeed,
+          initialCount: mainRef.workingPool.length,
+          targetCount: game.pick,
+          survivors: Array.from(new Set(ticketDigits)).sort((a, b) => a - b),
+          rounds: positionRounds,
+          eliminatedRoundMap: new Map(),
+          eliminatedAll: [],
+          bonusReduction: null
+        },
+        verifiedZeroB: violations === 0,
+        violations,
+        warning: null
+      };
+    }
+
+    // Standard pool games: Süper Loto (6), Çılgın Sayısal (6), Şans Topu (5 + 1), On Numara (10)
+    if (mainRef.workingPool.length < game.pick) {
+      return {
+        columns: [],
+        mainRef,
+        bonusRef,
+        reduction: null,
+        verifiedZeroB: true,
+        violations: 0,
+        warning: `Tek kolona indirgemek için aktif havuzda en az ${game.pick} sayı olmalı (şu an ${mainRef.workingPool.length} sayı var).`
+      };
+    }
+
+    const mainRed = reduceRangeToTarget({
+      startingPool: mainRef.workingPool,
+      targetCount: game.pick,
+      min: game.min,
+      max: game.max,
+      phraseB,
+      enabledAlgorithmIds,
+      salt: `${game.id}|MAIN`,
+      runSeed
+    });
+
+    let bonusVal = null;
+    let bonusReduction = null;
+
+    if (game.hasBonus && bonusEval && bonusRef) {
+      if (bonusRef.workingPool.length < game.bonus.pick) {
+        return {
+          columns: [],
+          mainRef,
+          bonusRef,
+          reduction: null,
+          verifiedZeroB: true,
+          violations: 0,
+          warning: `${game.bonus.label} havuzunda indirgeme için yeterli sayı yok.`
+        };
+      }
+      bonusReduction = reduceRangeToTarget({
+        startingPool: bonusRef.workingPool,
+        targetCount: game.bonus.pick,
+        min: game.bonus.min,
+        max: game.bonus.max,
+        phraseB,
+        enabledAlgorithmIds,
+        salt: `${game.id}|BONUS`,
+        runSeed
+      });
+      bonusVal = bonusReduction.survivors[0];
+    } else if (game.optionalSuperStar && includeSuperStar) {
+      // Reduce active pool down to 1 SüperStar number via Stage B elimination
+      const starRed = reduceRangeToTarget({
+        startingPool: mainRef.workingPool,
+        targetCount: 1,
+        min: game.min,
+        max: game.max,
+        phraseB,
+        enabledAlgorithmIds,
+        salt: `${game.id}|SUPERSTAR`,
+        runSeed
+      });
+      bonusReduction = starRed;
+      bonusVal = starRed.survivors[0];
+    }
+
+    // Strict B-pool zero-violation check
+    const forbiddenMain = new Set(main.poolB.numbers);
+    const forbiddenBonus = bonusEval ? new Set(bonusEval.poolB.numbers) : new Set();
+    let violations = 0;
+    mainRed.survivors.forEach((n) => {
+      if (forbiddenMain.has(n)) violations++;
+    });
+    if (bonusVal !== null) {
+      if (game.hasBonus && forbiddenBonus.has(bonusVal)) violations++;
+      if (game.optionalSuperStar && includeSuperStar && forbiddenMain.has(bonusVal)) violations++;
+    }
+
+    return {
+      columns: [{
+        index: 1,
+        numbers: mainRed.survivors.slice(),
+        bonus: bonusVal,
+        isReducedSingle: true
+      }],
+      mainRef,
+      bonusRef,
+      reduction: {
+        isTicket: false,
+        runSeed,
+        initialCount: mainRed.initialCount,
+        targetCount: mainRed.targetCount,
+        survivors: mainRed.survivors,
+        rounds: mainRed.rounds,
+        eliminatedAll: mainRed.eliminatedAll,
+        eliminatedRoundMap: mainRed.eliminatedRoundMap,
+        bonusReduction
+      },
+      verifiedZeroB: violations === 0,
+      violations,
+      warning: null
+    };
+  }
+
   global.ZirtBirt = global.ZirtBirt || {};
   global.ZirtBirt.ELIMINATION_PRESETS = ELIMINATION_PRESETS;
   global.ZirtBirt.applyRefinementToRange = applyRefinementToRange;
+  global.ZirtBirt.reduceRangeToTarget = reduceRangeToTarget;
+  global.ZirtBirt.reduceToSingleColumn = reduceToSingleColumn;
   global.ZirtBirt.runPipeline = runPipeline;
   global.ZirtBirt.generateColumns = generateColumns;
 })(typeof window !== 'undefined' ? window : globalThis);
